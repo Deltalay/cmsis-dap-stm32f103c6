@@ -16,7 +16,7 @@ int main(void) {
   uint8_t activity_active = 0U;
   uint32_t request_generation;
   uint32_t activity_deadline = 0U;
-
+  
   DAP_Setup();
   platform_systick_init();
   usb_device_init();

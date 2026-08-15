@@ -138,7 +138,6 @@ static inline uint8_t DAP_GetSerNumString(char *str) {
   uint32_t word;
   uint32_t index;
   uint32_t nibble;
-.gi
   for (index = 0U; index < 3U; index++) {
     word = uid[index];
     for (nibble = 0U; nibble < 8U; nibble++) {
@@ -392,9 +391,9 @@ static inline void DAP_SETUP (void) {
   GPIOB_CRH &= ~(0xFUL << ((12 - 8) * 4));
   GPIOB_CRH |=  (0x2UL << ((12 - 8) * 4));
 #if (DAP_POWER_LED_ACTIVE_LOW != 0)
-  GPIOB_BRR = 1UL << 12;
-#else
   GPIOB_BSRR = 1UL << 12;
+#else
+  GPIOB_BSR = 1UL << 12;
 #endif
 
   // 4. Enable the Cortex-M3 cycle counter used by CMSIS-DAP timeouts.
