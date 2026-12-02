@@ -35,6 +35,7 @@ SOURCES := \
   src/usb_device.c \
   src/SW_DP.c \
   src/DAP.c \
+  src/uart.c \
   src/main.c
 
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
