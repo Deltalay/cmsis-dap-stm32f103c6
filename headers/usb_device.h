@@ -10,6 +10,9 @@
 #define USB_HID_WRITE_STALE 2U
 
 void usb_device_init(void);
+
+/* CDC virtual COM port <-> USART1 bridge. Call regularly from the main loop. */
+void usb_cdc_poll(void);
 uint8_t usb_hid_read(uint8_t packet[USB_HID_PACKET_SIZE], uint32_t *generation);
 uint8_t usb_hid_write(const uint8_t packet[USB_HID_PACKET_SIZE],
                       uint32_t generation);

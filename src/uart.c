@@ -11,50 +11,50 @@
 /* Hardware definitions (raw registers, independent of any vendor header)    */
 /* ------------------------------------------------------------------------- */
 
-#define U_REG32(address) (*(volatile uint32_t *)(address))
+#define U_REG32(address)  (*(volatile uint32_t *)(address))
 
-#define U_RCC_APB2ENR U_REG32(0x40021018UL)
-#define U_GPIOA_CRH U_REG32(0x40010804UL)
-#define U_GPIOA_BSRR U_REG32(0x40010810UL)
+#define U_RCC_APB2ENR     U_REG32(0x40021018UL)
+#define U_GPIOA_CRH       U_REG32(0x40010804UL)
+#define U_GPIOA_BSRR      U_REG32(0x40010810UL)
 
-#define U_USART1_SR U_REG32(0x40013800UL)
-#define U_USART1_DR U_REG32(0x40013804UL)
-#define U_USART1_BRR U_REG32(0x40013808UL)
-#define U_USART1_CR1 U_REG32(0x4001380CUL)
-#define U_USART1_CR2 U_REG32(0x40013810UL)
-#define U_USART1_CR3 U_REG32(0x40013814UL)
+#define U_USART1_SR       U_REG32(0x40013800UL)
+#define U_USART1_DR       U_REG32(0x40013804UL)
+#define U_USART1_BRR      U_REG32(0x40013808UL)
+#define U_USART1_CR1      U_REG32(0x4001380CUL)
+#define U_USART1_CR2      U_REG32(0x40013810UL)
+#define U_USART1_CR3      U_REG32(0x40013814UL)
 
-#define U_NVIC_ISER1 U_REG32(0xE000E104UL)
-#define U_NVIC_ICPR1 U_REG32(0xE000E284UL)
-#define USART1_IRQ_BIT (1UL << (37U - 32U))
+#define U_NVIC_ISER1      U_REG32(0xE000E104UL)
+#define U_NVIC_ICPR1      U_REG32(0xE000E284UL)
+#define USART1_IRQ_BIT    (1UL << (37U - 32U))
 
-#define RCC_IOPAEN (1UL << 2)
-#define RCC_USART1EN (1UL << 14)
+#define RCC_IOPAEN        (1UL << 2)
+#define RCC_USART1EN      (1UL << 14)
 
-#define SR_PE (1UL << 0)
-#define SR_FE (1UL << 1)
-#define SR_NE (1UL << 2)
-#define SR_ORE (1UL << 3)
-#define SR_RXNE (1UL << 5)
-#define SR_TXE (1UL << 7)
+#define SR_PE             (1UL << 0)
+#define SR_FE             (1UL << 1)
+#define SR_NE             (1UL << 2)
+#define SR_ORE            (1UL << 3)
+#define SR_RXNE           (1UL << 5)
+#define SR_TXE            (1UL << 7)
 
-#define CR1_RE (1UL << 2)
-#define CR1_TE (1UL << 3)
-#define CR1_RXNEIE (1UL << 5)
-#define CR1_TXEIE (1UL << 7)
-#define CR1_PS (1UL << 9)
-#define CR1_PCE (1UL << 10)
-#define CR1_M (1UL << 12)
-#define CR1_UE (1UL << 13)
+#define CR1_RE            (1UL << 2)
+#define CR1_TE            (1UL << 3)
+#define CR1_RXNEIE        (1UL << 5)
+#define CR1_TXEIE         (1UL << 7)
+#define CR1_PS            (1UL << 9)
+#define CR1_PCE           (1UL << 10)
+#define CR1_M             (1UL << 12)
+#define CR1_UE            (1UL << 13)
 
-#define CR2_STOP_2 (2UL << 12)
+#define CR2_STOP_2        (2UL << 12)
 
 /* PA9 = TXD, PA10 = RXD (CRH nibble = pin - 8). */
-#define TXD_SHIFT ((9U - 8U) * 4U)
-#define RXD_SHIFT ((10U - 8U) * 4U)
-#define PIN_AF_PP_50MHZ 0xBUL /* CNF=10, MODE=11 */
-#define PIN_INPUT_FLOAT 0x4UL /* CNF=01, MODE=00 */
-#define PIN_INPUT_PULL 0x8UL  /* CNF=10, MODE=00 (pull-up via ODR) */
+#define TXD_SHIFT         ((9U - 8U) * 4U)
+#define RXD_SHIFT         ((10U - 8U) * 4U)
+#define PIN_AF_PP_50MHZ   0xBUL   /* CNF=10, MODE=11 */
+#define PIN_INPUT_FLOAT   0x4UL   /* CNF=01, MODE=00 */
+#define PIN_INPUT_PULL    0x8UL   /* CNF=10, MODE=00 (pull-up via ODR) */
 
 /* ------------------------------------------------------------------------- */
 /* Buffers and state                                                         */
@@ -70,7 +70,7 @@ _Static_assert((DAP_UART_TX_BUFFER_SIZE & (DAP_UART_TX_BUFFER_SIZE - 1U)) == 0U,
 _Static_assert(DAP_UART_RX_BUFFER_SIZE <= 32768U, "RX buffer too large");
 _Static_assert(DAP_UART_TX_BUFFER_SIZE <= 32768U, "TX buffer too large");
 
-#define COMPILER_BARRIER() __asm volatile("" ::: "memory")
+#define COMPILER_BARRIER() __asm volatile ("" ::: "memory")
 
 /*
  * Single producer / single consumer rings. One slot is kept free, so the
@@ -85,12 +85,12 @@ static volatile uint16_t rx_tail;
 static volatile uint16_t tx_head;
 static volatile uint16_t tx_tail;
 
-static volatile uint8_t rx_errors; /* DAP_UART_STATUS_* error bits */
+static volatile uint8_t rx_errors;   /* DAP_UART_STATUS_* error bits */
 static volatile uint8_t rx_enabled;
 static volatile uint8_t tx_enabled;
 static volatile uint8_t rx_data_mask = 0xFFU;
 static uint8_t configured;
-static uint32_t frame_cr1; /* M / PCE / PS bits of the frame format */
+static uint32_t frame_cr1;           /* M / PCE / PS bits of the frame format */
 
 /* ------------------------------------------------------------------------- */
 /* Low-level driver                                                          */
@@ -118,7 +118,7 @@ static void uart_apply(void) {
   crh &= ~((0xFUL << TXD_SHIFT) | (0xFUL << RXD_SHIFT));
   crh |= ((tx_enabled != 0U) ? PIN_AF_PP_50MHZ : PIN_INPUT_FLOAT) << TXD_SHIFT;
   crh |= ((rx_enabled != 0U) ? PIN_INPUT_PULL : PIN_INPUT_FLOAT) << RXD_SHIFT;
-  U_GPIOA_BSRR = 1UL << 10; /* PA10 ODR = 1 -> pull-up when in pull mode */
+  U_GPIOA_BSRR = 1UL << 10;   /* PA10 ODR = 1 -> pull-up when in pull mode */
   U_GPIOA_CRH = crh;
 
   U_USART1_CR1 = cr1;
@@ -193,8 +193,8 @@ uint8_t uart_hw_configure(const uart_config_t *config, uint32_t *actual_baud) {
 
   /* USART1 sits on APB2 = HCLK, 16x oversampling: BRR = fPCLK2 / baud. */
   if ((config->baudrate != 0U) && (config->baudrate <= SYSTEM_CORE_CLOCK_HZ)) {
-    divider =
-        (SYSTEM_CORE_CLOCK_HZ + (config->baudrate / 2U)) / config->baudrate;
+    divider = (SYSTEM_CORE_CLOCK_HZ + (config->baudrate / 2U)) /
+              config->baudrate;
     if ((divider < 16U) || (divider > 0xFFFFU)) {
       divider = 0U;
     }
@@ -207,11 +207,11 @@ uint8_t uart_hw_configure(const uart_config_t *config, uint32_t *actual_baud) {
   }
 
   if ((errors != 0U) || (divider == 0U)) {
-    return errors; /* hardware untouched on a bad request */
+    return errors;   /* hardware untouched on a bad request */
   }
 
   primask = platform_irq_save();
-  U_USART1_CR1 = 0U; /* UE=0 while changing frame format */
+  U_USART1_CR1 = 0U;                 /* UE=0 while changing frame format */
   U_USART1_BRR = divider;
   U_USART1_CR2 = cr2;
   frame_cr1 = cr1;
@@ -232,7 +232,7 @@ uint8_t uart_hw_rx_enable(uint8_t enable) {
   if (enable != 0U) {
     rx_tail = rx_head;
     rx_errors = 0U;
-    (void)U_USART1_SR; /* clear stale RXNE/error flags */
+    (void)U_USART1_SR;               /* clear stale RXNE/error flags */
     (void)U_USART1_DR;
   }
   rx_enabled = (enable != 0U) ? 1U : 0U;
@@ -248,16 +248,20 @@ uint8_t uart_hw_tx_enable(uint8_t enable) {
     return 0U;
   }
   primask = platform_irq_save();
-  tx_head = tx_tail; /* enabling or disabling drops queued data */
+  tx_head = tx_tail;                 /* enabling or disabling drops queued data */
   tx_enabled = (enable != 0U) ? 1U : 0U;
   uart_apply();
   platform_irq_restore(primask);
   return 1U;
 }
 
-uint8_t uart_hw_rx_enabled(void) { return rx_enabled; }
+uint8_t uart_hw_rx_enabled(void) {
+  return rx_enabled;
+}
 
-uint8_t uart_hw_tx_enabled(void) { return tx_enabled; }
+uint8_t uart_hw_tx_enabled(void) {
+  return tx_enabled;
+}
 
 void uart_hw_rx_flush(void) {
   uint32_t primask = platform_irq_save();
@@ -284,7 +288,7 @@ uint16_t uart_hw_write(const uint8_t *data, uint16_t length) {
   while (count < length) {
     next = (uint16_t)((head + 1U) & TX_MASK);
     if (next == tx_tail) {
-      break; /* buffer full */
+      break;                         /* buffer full */
     }
     tx_buffer[head] = data[count++];
     head = next;
@@ -338,7 +342,7 @@ void USART1_IRQHandler(void) {
   uint8_t byte;
 
   if ((sr & (SR_RXNE | SR_ORE | SR_FE | SR_PE | SR_NE)) != 0U) {
-    byte = (uint8_t)U_USART1_DR; /* SR then DR read clears the error flags */
+    byte = (uint8_t)U_USART1_DR;     /* SR then DR read clears the error flags */
     errors = 0U;
     if ((sr & SR_ORE) != 0U) {
       errors |= DAP_UART_STATUS_RX_DATA_LOST;
@@ -379,10 +383,14 @@ void USART1_IRQHandler(void) {
 /* (request bytes used << 16) | response bytes written, command ID excluded. */
 /* ------------------------------------------------------------------------- */
 
+#if (DAP_UART_USB_COM_PORT != 0)
+static uint8_t uart_transport = DAP_UART_TRANSPORT_USB_COM_PORT;
+#else
 static uint8_t uart_transport = DAP_UART_TRANSPORT_NONE;
+#endif
 
 static uint8_t uart_status_byte(void) {
-  uint8_t status = uart_hw_take_errors(); /* lost / framing / parity */
+  uint8_t status = uart_hw_take_errors();   /* lost / framing / parity */
 
   if (uart_hw_rx_enabled() != 0U) {
     status |= DAP_UART_STATUS_RX_ENABLED;
@@ -407,17 +415,23 @@ uint32_t UART_Transport(const uint8_t *request, uint8_t *response) {
   uint8_t transport = request[0];
 
   if ((transport == DAP_UART_TRANSPORT_NONE) ||
-      (transport == DAP_UART_TRANSPORT_DAP_COMMAND)) {
+      (transport == DAP_UART_TRANSPORT_DAP_COMMAND) ||
+      ((transport == DAP_UART_TRANSPORT_USB_COM_PORT) &&
+       (DAP_UART_USB_COM_PORT != 0))) {
     /* Every transport change starts from a clean, unconfigured UART. */
+    (void)USB_COM_PORT_Activate(0U);
     (void)uart_hw_rx_enable(0U);
     (void)uart_hw_tx_enable(0U);
     uart_hw_rx_flush();
     uart_hw_tx_flush();
     configured = 0U;
     uart_transport = transport;
+    if (transport == DAP_UART_TRANSPORT_USB_COM_PORT) {
+      (void)USB_COM_PORT_Activate(1U);
+    }
     response[0] = DAP_OK;
   } else {
-    response[0] = DAP_ERROR; /* USB COM port is not implemented */
+    response[0] = DAP_ERROR;
   }
   return ((1UL << 16) | 1UL);
 }
@@ -437,16 +451,15 @@ uint32_t UART_Configure(const uint8_t *request, uint8_t *response) {
   if (uart_transport != DAP_UART_TRANSPORT_DAP_COMMAND) {
     status = DAP_ERROR;
   } else {
-    /* Control: data bits 0 = 8 (5..7 literal), parity 0/1/2, stop 0 = 1, 1 = 2
-     */
+    /* Control: data bits 0 = 8 (5..7 literal), parity 0/1/2, stop 0 = 1, 1 = 2 */
     config.data_bits = (data_bits == 0U) ? 8U : data_bits;
     config.parity = parity;
     config.stop_bits = (uint8_t)(stop_bits + 1U);
     if ((data_bits > 7U) || ((data_bits != 0U) && (data_bits < 5U))) {
-      config.data_bits = 0U; /* invalid -> reported as data bits error */
+      config.data_bits = 0U;       /* invalid -> reported as data bits error */
     }
     if (stop_bits > 1U) {
-      config.stop_bits = 0U; /* invalid -> reported as stop bits error */
+      config.stop_bits = 0U;       /* invalid -> reported as stop bits error */
     }
     status = uart_hw_configure(&config, &actual);
   }
@@ -468,7 +481,7 @@ uint32_t UART_Control(const uint8_t *request, uint8_t *response) {
       (void)uart_hw_rx_enable(0U);
     } else if ((control & DAP_UART_CONTROL_RX_ENABLE) != 0U) {
       if (uart_hw_rx_enable(1U) == 0U) {
-        status = DAP_ERROR; /* not configured yet */
+        status = DAP_ERROR;        /* not configured yet */
       }
     }
     if ((control & DAP_UART_CONTROL_RX_BUF_FLUSH) != 0U) {
@@ -518,8 +531,8 @@ uint32_t UART_Transfer(const uint8_t *request, uint8_t *response) {
   uint32_t tx_request = (uint32_t)request[2] | ((uint32_t)request[3] << 8);
   uint32_t tx_accepted = 0U;
   uint32_t rx_count = 0U;
-  uint32_t rx_limit = DAP_PACKET_SIZE - 6U; /* ID + status + 2 + 2 + data */
-  uint32_t tx_limit = DAP_PACKET_SIZE - 5U; /* ID + 2 + 2 + data          */
+  uint32_t rx_limit = DAP_PACKET_SIZE - 6U;   /* ID + status + 2 + 2 + data */
+  uint32_t tx_limit = DAP_PACKET_SIZE - 5U;   /* ID + 2 + 2 + data          */
   uint8_t status = 0U;
 
   if (tx_request > tx_limit) {
