@@ -43,10 +43,14 @@ SECTIONS
   {
     . = ALIGN(4);
     _sdata = .;
+    *(.data)
     *(.data*)
     . = ALIGN(4);
+    *(.ramfunc)
+    *(.ramfunc*)
+    . = ALIGN(4);
     _edata = .;
-  } > RAM AT> FLASH
+  } >RAM AT> FLASH
   _sidata = LOADADDR(.data);
 
   .bss (NOLOAD) :

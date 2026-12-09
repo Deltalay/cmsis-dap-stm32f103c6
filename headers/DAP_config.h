@@ -28,9 +28,10 @@
 #ifndef __DAP_CONFIG_H__
 #define __DAP_CONFIG_H__
 
-#include <stdint.h>
 #include "platform.h"
 #include "uart.h"
+#include <stdint.h>
+
 
 void Delayms(uint32_t delay);
 
@@ -47,18 +48,25 @@ void Delayms(uint32_t delay);
 // STM32F103 Raw Direct-Register Fallback Definitions
 // =============================================================================
 #ifndef RCC_APB2ENR
-#define RCC_APB2ENR       (*(volatile uint32_t *)0x40021018UL)
-#define GPIOA_CRL         (*(volatile uint32_t *)0x40010800UL)
-#define GPIOA_CRH         (*(volatile uint32_t *)0x40010804UL)
-#define GPIOA_IDR         (*(volatile uint32_t *)0x40010808UL)
-#define GPIOA_BSRR        (*(volatile uint32_t *)0x40010810UL)
-#define GPIOA_BRR         (*(volatile uint32_t *)0x40010814UL)
-
-#define GPIOB_CRL         (*(volatile uint32_t *)0x40010C00UL)
-#define GPIOB_CRH         (*(volatile uint32_t *)0x40010C04UL)
-#define GPIOB_IDR         (*(volatile uint32_t *)0x40010C08UL)
-#define GPIOB_BSRR        (*(volatile uint32_t *)0x40010C10UL)
-#define GPIOB_BRR         (*(volatile uint32_t *)0x40010C14UL)
+#define RCC_APB2ENR (*(volatile uint32_t *)0x40021018UL)
+#define GPIOA_CRL (*(volatile uint32_t *)0x40010800UL)
+#define GPIOA_CRH (*(volatile uint32_t *)0x40010804UL)
+#define GPIOA_IDR (*(volatile uint32_t *)0x40010808UL)
+#define GPIOA_BSRR (*(volatile uint32_t *)0x40010810UL)
+#define GPIOA_BRR (*(volatile uint32_t *)0x40010814UL)
+// Bit-band aliases for GPIOA_IDR (0x40010808): single-instruction 0/1 reads
+#define GPIOA_IDR_BIT2_BB                                                      \
+  (*(volatile uint32_t *)0x42210108UL) // PA2 (SWDIO/TMS)
+#define GPIOA_IDR_BIT4_BB                                                      \
+  (*(volatile uint32_t *)0x42210110UL) // PA4 (SWCLK/TCK)
+#define GPIOA_IDR_BIT6_BB (*(volatile uint32_t *)0x42210118UL)  // PA6 (nRESET)
+#define GPIOA_IDR_BIT9_BB (*(volatile uint32_t *)0x42210124UL)  // PA9 (TDI)
+#define GPIOA_IDR_BIT10_BB (*(volatile uint32_t *)0x42210128UL) // PA10 (TDO)
+#define GPIOB_CRL (*(volatile uint32_t *)0x40010C00UL)
+#define GPIOB_CRH (*(volatile uint32_t *)0x40010C04UL)
+#define GPIOB_IDR (*(volatile uint32_t *)0x40010C08UL)
+#define GPIOB_BSRR (*(volatile uint32_t *)0x40010C10UL)
+#define GPIOB_BRR (*(volatile uint32_t *)0x40010C14UL)
 #endif
 
 // Compiler inline macro fallback
@@ -66,7 +74,7 @@ void Delayms(uint32_t delay);
 #define __STATIC_FORCEINLINE static inline __attribute__((always_inline))
 #endif
 #ifndef __WEAK
-  #define __WEAK                                 __attribute__((weak))
+#define __WEAK __attribute__((weak))
 #endif
 //**************************************************************************************************
 /**
@@ -76,51 +84,51 @@ void Delayms(uint32_t delay);
 */
 
 /// Processor Clock of the Cortex-M MCU (STM32F103 default is 72 MHz)
-#define CPU_CLOCK               SYSTEM_CORE_CLOCK_HZ ///< Specifies the CPU Clock in Hz.
+#define CPU_CLOCK SYSTEM_CORE_CLOCK_HZ ///< Specifies the CPU Clock in Hz.
 
 /// Number of processor cycles for I/O Port write operations.
-#define IO_PORT_WRITE_CYCLES    2U              ///< I/O Cycles: 2=default for Cortex-M3.
+#define IO_PORT_WRITE_CYCLES 2U ///< I/O Cycles: 2=default for Cortex-M3.
 
 /// Indicate that Serial Wire Debug (SWD) communication mode is available.
-#define DAP_SWD                 1               ///< SWD Mode:  1 = available.
+#define DAP_SWD 1 ///< SWD Mode:  1 = available.
 
 /// Indicate that JTAG communication mode is available.
 /// JTAG shares the SWD pins (TMS = PA2, TCK = PA4) and borrows the UART pins
 /// (TDI = PA9, TDO = PA10). While a JTAG session is connected the UART is off.
-#define DAP_JTAG                1               ///< JTAG Mode: 1 = available.
+#define DAP_JTAG 1 ///< JTAG Mode: 1 = available.
 
 /// Configure maximum number of JTAG devices on the scan chain.
-#define DAP_JTAG_DEV_CNT        4U
+#define DAP_JTAG_DEV_CNT 4U
 
 /// Default communication mode on the Debug Access Port.
-#define DAP_DEFAULT_PORT        1U              ///< Default Port Mode: 1 = SWD.
+#define DAP_DEFAULT_PORT 1U ///< Default Port Mode: 1 = SWD.
 
 /// Default communication speed on the Debug Access Port for SWD mode.
-#define DAP_DEFAULT_SWJ_CLOCK   1000000U        ///< Default SWD clock frequency in Hz.
+#define DAP_DEFAULT_SWJ_CLOCK 1000000U ///< Default SWD clock frequency in Hz.
 
 /// Maximum Package Size for Full-Speed USB (64 bytes).
-#define DAP_PACKET_SIZE         64U             ///< Set to 64 for STM32F103 FS-USB.
+#define DAP_PACKET_SIZE 64U ///< Set to 64 for STM32F103 FS-USB.
 
 /// Maximum Package Buffers for Command and Response data (save SRAM on C6T6).
-#define DAP_PACKET_COUNT        8U              ///< 1 Buffer is ideal for 10KB SRAM.
+#define DAP_PACKET_COUNT 8U ///< 1 Buffer is ideal for 10KB SRAM.
 
 /// Disable unused SWO Trace (saves Flash/RAM).
-#define SWO_UART                0
-#define SWO_MANCHESTER          0
-#define SWO_STREAM              0
+#define SWO_UART 0
+#define SWO_MANCHESTER 0
+#define SWO_STREAM 0
 
 /// DWT cycle counter used for transfer timestamps and bounded pin waits.
-#define TIMESTAMP_CLOCK         CPU_CLOCK
+#define TIMESTAMP_CLOCK CPU_CLOCK
 
 /// Target UART on USART1: TXD = PA9, RXD = PA10 (see uart.c).
 /// USB COM port (CDC ACM) is the default transport; DAP commands also work.
-#define DAP_UART                1
-#define DAP_UART_USB_COM_PORT   1
-#define DAP_UART_RX_BUFFER_SIZE 256U            ///< Must be a power of two.
-#define DAP_UART_TX_BUFFER_SIZE 256U            ///< Must be a power of two.
+#define DAP_UART 1
+#define DAP_UART_USB_COM_PORT 1
+#define DAP_UART_RX_BUFFER_SIZE 256U ///< Must be a power of two.
+#define DAP_UART_TX_BUFFER_SIZE 256U ///< Must be a power of two.
 
 /// Target Device parameters
-#define TARGET_FIXED            0
+#define TARGET_FIXED 0
 
 static inline uint8_t DAP_CopyString(char *destination, const char *source) {
   uint8_t length = 0U;
@@ -181,7 +189,6 @@ static inline uint8_t DAP_GetProductFirmwareVersionString(char *str) {
 
 ///@}
 
-
 //**************************************************************************************************
 /**
 \defgroup DAP_Config_PortIO_gr CMSIS-DAP Hardware I/O Pin Access
@@ -189,160 +196,137 @@ static inline uint8_t DAP_GetProductFirmwareVersionString(char *str) {
 @{
 */
 
-/** Setup JTAG I/O pins: TMS (PA2), TCK (PA4), TDI (PA9), TDO (PA10), nRESET (PA6).
- *  PA9/PA10 are also the UART pins, so the UART is stopped and released first. */
-static inline void PORT_JTAG_SETUP (void) {
+/** Setup JTAG I/O pins: TMS (PA2), TCK (PA4), TDI (PA9), TDO (PA10), nRESET
+ * (PA6). PA9/PA10 are also the UART pins, so the UART is stopped and released
+ * first. */
+static inline void PORT_JTAG_SETUP(void) {
   uart_hw_pins_claim();
 
   RCC_APB2ENR |= (1UL << 2) | (1UL << 3);
 
-  // Preload idle levels (TMS, TCK, nRESET, TDI high; TDO pull-up) before changing modes.
+  // Preload idle levels (TMS, TCK, nRESET, TDI high; TDO pull-up) before
+  // changing modes.
   GPIOA_BSRR = (1UL << 2) | (1UL << 4) | (1UL << 6) | (1UL << 9) | (1UL << 10);
 
   // PA2 (TMS) and PA4 (TCK): push-pull 50 MHz; PA6 (nRESET): open-drain 50 MHz.
   GPIOA_CRL &= ~((0xFUL << (2 * 4)) | (0xFUL << (4 * 4)) | (0xFUL << (6 * 4)));
-  GPIOA_CRL |=  ((0x3UL << (2 * 4)) | (0x3UL << (4 * 4)) | (0x7UL << (6 * 4)));
+  GPIOA_CRL |= ((0x3UL << (2 * 4)) | (0x3UL << (4 * 4)) | (0x7UL << (6 * 4)));
 
   // PA9 (TDI): push-pull 50 MHz output; PA10 (TDO): input with pull-up.
   GPIOA_CRH &= ~((0xFUL << ((9 - 8) * 4)) | (0xFUL << ((10 - 8) * 4)));
-  GPIOA_CRH |=  ((0x3UL << ((9 - 8) * 4)) | (0x8UL << ((10 - 8) * 4)));
+  GPIOA_CRH |= ((0x3UL << ((9 - 8) * 4)) | (0x8UL << ((10 - 8) * 4)));
 }
 
 /** Setup SWD I/O pins: SWCLK (PA4), SWDIO (PA2), and nRESET (PA6). */
-static inline void PORT_SWD_SETUP (void) {
+static inline void PORT_SWD_SETUP(void) {
   // Give PA9/PA10 back to the UART if a JTAG session had them.
   uart_hw_pins_release();
 
   // 1. Enable GPIOA and GPIOB Peripheral Clocks
   RCC_APB2ENR |= (1UL << 2) | (1UL << 3);
 
-  // Preload released/high levels before changing pin modes to avoid reset glitches.
+  // Preload released/high levels before changing pin modes to avoid reset
+  // glitches.
   GPIOA_BSRR = (1UL << 2) | (1UL << 4) | (1UL << 6);
 
   // 2. PA2 (SWDIO): Output Push-Pull 50MHz (CNF=00, MODE=11 -> 0x3)
   GPIOA_CRL &= ~(0xFUL << (2 * 4));
-  GPIOA_CRL |=  (0x3UL << (2 * 4));
+  GPIOA_CRL |= (0x3UL << (2 * 4));
 
   // 3. PA4 (SWCLK): Output Push-Pull 50MHz (CNF=00, MODE=11 -> 0x3)
   GPIOA_CRL &= ~(0xFUL << (4 * 4));
-  GPIOA_CRL |=  (0x3UL << (4 * 4));
+  GPIOA_CRL |= (0x3UL << (4 * 4));
 
   // 4. PA6 (nRESET): Output Open-Drain 50MHz (CNF=01, MODE=11 -> 0x7)
   GPIOA_CRL &= ~(0xFUL << (6 * 4));
-  GPIOA_CRL |=  (0x7UL << (6 * 4));
+  GPIOA_CRL |= (0x7UL << (6 * 4));
 }
 
 /** Disable JTAG/SWD I/O Pins (Set all to Floating Input / High-Z). */
-static inline void PORT_OFF (void) {
+static inline void PORT_OFF(void) {
   // Release all lines before making PA2, PA4, and PA6 floating inputs.
   GPIOA_BSRR = (1UL << 2) | (1UL << 4) | (1UL << 6);
   GPIOA_CRL &= ~((0xFUL << (2 * 4)) | (0xFUL << (4 * 4)) | (0xFUL << (6 * 4)));
-  GPIOA_CRL |=  ((0x4UL << (2 * 4)) | (0x4UL << (4 * 4)) | (0x4UL << (6 * 4)));
+  GPIOA_CRL |= ((0x4UL << (2 * 4)) | (0x4UL << (4 * 4)) | (0x4UL << (6 * 4)));
 
   // Hand PA9/PA10 back to the UART (does nothing if JTAG never had them).
   uart_hw_pins_release();
 }
 
-
 // SWCLK/TCK I/O pin -------------------------------------
 
-__STATIC_FORCEINLINE uint32_t PIN_SWCLK_TCK_IN (void) {
-  return ((GPIOA_IDR & (1UL << 4)) ? 1U : 0U);
+__STATIC_FORCEINLINE uint32_t PIN_SWCLK_TCK_IN(void) {
+  return GPIOA_IDR_BIT4_BB;
 }
 
-__STATIC_FORCEINLINE void PIN_SWCLK_TCK_SET (void) {
-  GPIOA_BSRR = (1UL << 4);
-}
+__STATIC_FORCEINLINE void PIN_SWCLK_TCK_SET(void) { GPIOA_BSRR = (1UL << 4); }
 
-__STATIC_FORCEINLINE void PIN_SWCLK_TCK_CLR (void) {
-  GPIOA_BRR = (1UL << 4);
-}
-
+__STATIC_FORCEINLINE void PIN_SWCLK_TCK_CLR(void) { GPIOA_BRR = (1UL << 4); }
 
 // SWDIO/TMS Pin I/O --------------------------------------
 
-__STATIC_FORCEINLINE uint32_t PIN_SWDIO_TMS_IN (void) {
-  return ((GPIOA_IDR & (1UL << 2)) ? 1U : 0U);
+__STATIC_FORCEINLINE uint32_t PIN_SWDIO_TMS_IN(void) {
+  return GPIOA_IDR_BIT2_BB;
 }
+__STATIC_FORCEINLINE void PIN_SWDIO_TMS_SET(void) { GPIOA_BSRR = (1UL << 2); }
 
-__STATIC_FORCEINLINE void PIN_SWDIO_TMS_SET (void) {
-  GPIOA_BSRR = (1UL << 2);
-}
+__STATIC_FORCEINLINE void PIN_SWDIO_TMS_CLR(void) { GPIOA_BRR = (1UL << 2); }
 
-__STATIC_FORCEINLINE void PIN_SWDIO_TMS_CLR (void) {
-  GPIOA_BRR = (1UL << 2);
-}
+__STATIC_FORCEINLINE uint32_t PIN_SWDIO_IN(void) { return GPIOA_IDR_BIT2_BB; }
 
-__STATIC_FORCEINLINE uint32_t PIN_SWDIO_IN (void) {
-  return ((GPIOA_IDR & (1UL << 2)) ? 1U : 0U);
-}
-
-__STATIC_FORCEINLINE void PIN_SWDIO_OUT (uint32_t bit) {
+__STATIC_FORCEINLINE void PIN_SWDIO_OUT(uint32_t bit) {
   if (bit & 1U) {
     GPIOA_BSRR = (1UL << 2);
   } else {
-    GPIOA_BRR  = (1UL << 2);
+    GPIOA_BRR = (1UL << 2);
   }
 }
 
-__STATIC_FORCEINLINE void PIN_SWDIO_OUT_ENABLE (void) {
+__STATIC_FORCEINLINE void PIN_SWDIO_OUT_ENABLE(void) {
   // PA2 -> Output Push-Pull 50MHz (0x3)
   GPIOA_CRL &= ~(0xFUL << (2 * 4));
-  GPIOA_CRL |=  (0x3UL << (2 * 4));
+  GPIOA_CRL |= (0x3UL << (2 * 4));
 }
 
-__STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE (void) {
-  // PA2 -> Input Floating (0x4)
-  GPIOA_CRL &= ~(0xFUL << (2 * 4));
-  GPIOA_CRL |=  (0x4UL << (2 * 4));
+__STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE(void) {
+  // PA2 -> Input Floating (0x4) in a single RMW
+  GPIOA_CRL = (GPIOA_CRL & ~(0xFUL << (2 * 4))) | (0x4UL << (2 * 4));
 }
-
 
 // TDI / TDO Pin I/O (JTAG only): TDI = PA9, TDO = PA10 ------------
 
-__STATIC_FORCEINLINE uint32_t PIN_TDI_IN (void) {
-  return ((GPIOA_IDR & (1UL << 9)) ? 1U : 0U);
-}
+__STATIC_FORCEINLINE uint32_t PIN_TDI_IN(void) { return GPIOA_IDR_BIT9_BB; }
 
-__STATIC_FORCEINLINE void PIN_TDI_OUT (uint32_t bit) {
+__STATIC_FORCEINLINE void PIN_TDI_OUT(uint32_t bit) {
   if (bit & 1U) {
     GPIOA_BSRR = (1UL << 9);
   } else {
-    GPIOA_BRR  = (1UL << 9);
+    GPIOA_BRR = (1UL << 9);
   }
 }
 
-__STATIC_FORCEINLINE uint32_t PIN_TDO_IN (void) {
-  return ((GPIOA_IDR & (1UL << 10)) ? 1U : 0U);
-}
+__STATIC_FORCEINLINE uint32_t PIN_TDO_IN(void) { return GPIOA_IDR_BIT10_BB; }
 
-// nTRST is not wired: reads low, writes are ignored. JTAG resets itself with TMS.
+// nTRST is not wired: reads low, writes are ignored. JTAG resets itself with
+// TMS.
 
-__STATIC_FORCEINLINE uint32_t PIN_nTRST_IN (void) {
-  return (0U);
-}
+__STATIC_FORCEINLINE uint32_t PIN_nTRST_IN(void) { return (0U); }
 
-__STATIC_FORCEINLINE void PIN_nTRST_OUT (uint32_t bit) {
-  (void)bit;
-}
-
+__STATIC_FORCEINLINE void PIN_nTRST_OUT(uint32_t bit) { (void)bit; }
 
 // nRESET Pin I/O ------------------------------------------
 
-__STATIC_FORCEINLINE uint32_t PIN_nRESET_IN (void) {
-  return ((GPIOA_IDR & (1UL << 6)) ? 1U : 0U);
-}
+__STATIC_FORCEINLINE uint32_t PIN_nRESET_IN(void) { return GPIOA_IDR_BIT6_BB; }
 
-__STATIC_FORCEINLINE void PIN_nRESET_OUT (uint32_t bit) {
+__STATIC_FORCEINLINE void PIN_nRESET_OUT(uint32_t bit) {
   if (bit & 1U) {
-    GPIOA_BSRR = (1UL << 6);  // Released (Target runs)
+    GPIOA_BSRR = (1UL << 6); // Released (Target runs)
   } else {
-    GPIOA_BRR  = (1UL << 6);  // Asserted Low (Target held in reset)
+    GPIOA_BRR = (1UL << 6); // Asserted Low (Target held in reset)
   }
 }
 
 ///@}
-
 
 //**************************************************************************************************
 /**
@@ -377,16 +361,11 @@ static inline void LED_ACTIVITY_OUT(uint32_t bit) {
 }
 
 /* PB8 is an activity LED, not a persistent connected/running indicator. */
-static inline void LED_CONNECTED_OUT(uint32_t bit) {
-  (void)bit;
-}
+static inline void LED_CONNECTED_OUT(uint32_t bit) { (void)bit; }
 
-static inline void LED_RUNNING_OUT(uint32_t bit) {
-  (void)bit;
-}
+static inline void LED_RUNNING_OUT(uint32_t bit) { (void)bit; }
 
 ///@}
-
 
 //**************************************************************************************************
 /**
@@ -396,11 +375,10 @@ static inline void LED_RUNNING_OUT(uint32_t bit) {
 */
 
 static inline uint32_t TIMESTAMP_GET(void) {
-  return (*(volatile uint32_t *)0xE0001004UL);  // DWT_CYCCNT
+  return (*(volatile uint32_t *)0xE0001004UL); // DWT_CYCCNT
 }
 
 ///@}
-
 
 //**************************************************************************************************
 /**
@@ -410,18 +388,18 @@ static inline uint32_t TIMESTAMP_GET(void) {
 */
 
 /** Setup of the Debug Unit I/O pins and LEDs (called at startup). */
-static inline void DAP_SETUP (void) {
+static inline void DAP_SETUP(void) {
   // 1. Enable Clock for GPIOA and GPIOB
   RCC_APB2ENR |= (1UL << 2) | (1UL << 3);
 
   // 2. Configure PB8 (Activity LED): Output 2MHz Push-Pull (0x2)
   GPIOB_CRH &= ~(0xFUL << ((8 - 8) * 4));
-  GPIOB_CRH |=  (0x2UL << ((8 - 8) * 4));
+  GPIOB_CRH |= (0x2UL << ((8 - 8) * 4));
   LED_ACTIVITY_OUT(0U);
 
   // 3. Configure PB12 (Power LED): Output 2MHz Push-Pull (0x2)
   GPIOB_CRH &= ~(0xFUL << ((12 - 8) * 4));
-  GPIOB_CRH |=  (0x2UL << ((12 - 8) * 4));
+  GPIOB_CRH |= (0x2UL << ((12 - 8) * 4));
 #if (DAP_POWER_LED_ACTIVE_LOW != 0)
   GPIOB_BSRR = 1UL << 12;
 #else
@@ -430,8 +408,8 @@ static inline void DAP_SETUP (void) {
 
   // 4. Enable the Cortex-M3 cycle counter used by CMSIS-DAP timeouts.
   *(volatile uint32_t *)0xE000EDFCUL |= 1UL << 24; // DEMCR.TRCENA
-  *(volatile uint32_t *)0xE0001004UL = 0U;        // DWT_CYCCNT
-  *(volatile uint32_t *)0xE0001000UL |= 1UL;      // DWT_CTRL.CYCCNTENA
+  *(volatile uint32_t *)0xE0001004UL = 0U;         // DWT_CYCCNT
+  *(volatile uint32_t *)0xE0001000UL |= 1UL;       // DWT_CTRL.CYCCNTENA
 
   // 5. Default debug lines to high-impedance until DAP_Connect is called
   PORT_OFF();
@@ -444,16 +422,15 @@ static inline uint8_t RESET_TARGET(void) {
   RCC_APB2ENR |= 1UL << 2;
   previous_mode = (GPIOA_CRL >> (6U * 4U)) & 0x0FU;
   GPIOA_BSRR = 1UL << 6;
-  GPIOA_CRL = (GPIOA_CRL & ~(0xFUL << (6U * 4U))) |
-              (0x7UL << (6U * 4U));
+  GPIOA_CRL = (GPIOA_CRL & ~(0xFUL << (6U * 4U))) | (0x7UL << (6U * 4U));
 
   PIN_nRESET_OUT(0U);
   Delayms(20U);
   PIN_nRESET_OUT(1U);
   Delayms(20U);
 
-  GPIOA_CRL = (GPIOA_CRL & ~(0xFUL << (6U * 4U))) |
-              (previous_mode << (6U * 4U));
+  GPIOA_CRL =
+      (GPIOA_CRL & ~(0xFUL << (6U * 4U))) | (previous_mode << (6U * 4U));
   return 1U;
 }
 

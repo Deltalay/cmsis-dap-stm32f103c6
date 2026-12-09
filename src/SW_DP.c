@@ -19,30 +19,40 @@
 #include "DAP_config.h"
 #include "DAP.h"
 
+
 #define PIN_SWCLK_SET PIN_SWCLK_TCK_SET
 #define PIN_SWCLK_CLR PIN_SWCLK_TCK_CLR
 
-#define SW_CLOCK_CYCLE()                \
-  PIN_SWCLK_CLR();                      \
-  PIN_DELAY();                          \
-  PIN_SWCLK_SET();                      \
+#define SW_CLOCK_CYCLE()                                                       \
+  PIN_SWCLK_CLR();                                                             \
+  PIN_DELAY();                                                                 \
+  PIN_SWCLK_SET();                                                             \
   PIN_DELAY()
 
-#define SW_WRITE_BIT(bit)               \
-  PIN_SWDIO_OUT(bit);                   \
-  PIN_SWCLK_CLR();                      \
-  PIN_DELAY();                          \
-  PIN_SWCLK_SET();                      \
+#define SW_WRITE_BIT(bit)                                                      \
+  PIN_SWDIO_OUT(bit);                                                          \
+  PIN_SWCLK_CLR();                                                             \
+  PIN_DELAY();                                                                 \
+  PIN_SWCLK_SET();                                                             \
   PIN_DELAY()
 
-#define SW_READ_BIT(bit)                \
-  PIN_SWCLK_CLR();                      \
-  PIN_DELAY();                          \
-  bit = PIN_SWDIO_IN();                 \
-  PIN_SWCLK_SET();                      \
+#define SW_READ_BIT(bit)                                                       \
+  PIN_SWCLK_CLR();                                                             \
+  PIN_DELAY();                                                                 \
+  bit = PIN_SWDIO_IN();                                                        \
+  PIN_SWCLK_SET();                                                             \
   PIN_DELAY()
 
 #define PIN_DELAY() PIN_DELAY_SLOW(DAP_Data.clock_delay)
+
+static inline uint32_t swd_parity32(uint32_t v) {
+  v ^= v >> 16;
+  v ^= v >> 8;
+  v ^= v >> 4;
+  v ^= v >> 2;
+  v ^= v >> 1;
+  return v & 1U;
+}
 
 void SWJ_Sequence(uint32_t count, const uint8_t *data) {
   uint32_t value = 0U;
@@ -96,130 +106,270 @@ void SWD_Sequence(uint32_t info, const uint8_t *swdo, uint8_t *swdi) {
   }
 }
 
-#define SWD_TRANSFER_FUNCTION(speed)                                            \
-static uint8_t SWD_Transfer##speed(uint32_t request, uint32_t *data) {          \
-  uint32_t ack;                                                                 \
-  uint32_t bit;                                                                 \
-  uint32_t value;                                                               \
-  uint32_t parity;                                                              \
-  uint32_t count;                                                               \
-                                                                                \
-  parity = 0U;                                                                  \
-  SW_WRITE_BIT(1U);                                                             \
-  bit = request >> 0;                                                           \
-  SW_WRITE_BIT(bit);                                                            \
-  parity += bit;                                                                \
-  bit = request >> 1;                                                           \
-  SW_WRITE_BIT(bit);                                                            \
-  parity += bit;                                                                \
-  bit = request >> 2;                                                           \
-  SW_WRITE_BIT(bit);                                                            \
-  parity += bit;                                                                \
-  bit = request >> 3;                                                           \
-  SW_WRITE_BIT(bit);                                                            \
-  parity += bit;                                                                \
-  SW_WRITE_BIT(parity);                                                         \
-  SW_WRITE_BIT(0U);                                                             \
-  SW_WRITE_BIT(1U);                                                             \
-                                                                                \
-  PIN_SWDIO_OUT_DISABLE();                                                      \
-  for (count = DAP_Data.swd_conf.turnaround; count != 0U; count--) {            \
-    SW_CLOCK_CYCLE();                                                           \
-  }                                                                             \
-                                                                                \
-  SW_READ_BIT(bit);                                                             \
-  ack = bit << 0;                                                               \
-  SW_READ_BIT(bit);                                                             \
-  ack |= bit << 1;                                                              \
-  SW_READ_BIT(bit);                                                             \
-  ack |= bit << 2;                                                              \
-                                                                                \
-  if (ack == DAP_TRANSFER_OK) {                                                 \
-    if ((request & DAP_TRANSFER_RnW) != 0U) {                                   \
-      value = 0U;                                                               \
-      parity = 0U;                                                              \
-      for (count = 32U; count != 0U; count--) {                                 \
-        SW_READ_BIT(bit);                                                       \
-        parity += bit;                                                          \
-        value >>= 1;                                                            \
-        value |= bit << 31;                                                     \
-      }                                                                         \
-      SW_READ_BIT(bit);                                                         \
-      if (((parity ^ bit) & 1U) != 0U) {                                        \
-        ack = DAP_TRANSFER_ERROR;                                               \
-      }                                                                         \
-      if (data != 0) {                                                          \
-        *data = value;                                                          \
-      }                                                                         \
-      for (count = DAP_Data.swd_conf.turnaround; count != 0U; count--) {        \
-        SW_CLOCK_CYCLE();                                                       \
-      }                                                                         \
-      PIN_SWDIO_OUT_ENABLE();                                                   \
-    } else {                                                                    \
-      for (count = DAP_Data.swd_conf.turnaround; count != 0U; count--) {        \
-        SW_CLOCK_CYCLE();                                                       \
-      }                                                                         \
-      PIN_SWDIO_OUT_ENABLE();                                                   \
-      value = *data;                                                            \
-      parity = 0U;                                                              \
-      for (count = 32U; count != 0U; count--) {                                 \
-        SW_WRITE_BIT(value);                                                    \
-        parity += value;                                                        \
-        value >>= 1;                                                            \
-      }                                                                         \
-      SW_WRITE_BIT(parity);                                                     \
-    }                                                                           \
-    if ((request & DAP_TRANSFER_TIMESTAMP) != 0U) {                             \
-      DAP_Data.timestamp = TIMESTAMP_GET();                                     \
-    }                                                                           \
-    count = DAP_Data.transfer.idle_cycles;                                      \
-    if (count != 0U) {                                                          \
-      PIN_SWDIO_OUT(0U);                                                        \
-      for (; count != 0U; count--) {                                            \
-        SW_CLOCK_CYCLE();                                                       \
-      }                                                                         \
-    }                                                                           \
-    PIN_SWDIO_OUT(1U);                                                          \
-    return (uint8_t)ack;                                                        \
-  }                                                                             \
-                                                                                \
-  if ((ack == DAP_TRANSFER_WAIT) || (ack == DAP_TRANSFER_FAULT)) {              \
-    if ((DAP_Data.swd_conf.data_phase != 0U) &&                                 \
-        ((request & DAP_TRANSFER_RnW) != 0U)) {                                 \
-      for (count = 33U; count != 0U; count--) {                                 \
-        SW_CLOCK_CYCLE();                                                       \
-      }                                                                         \
-    }                                                                           \
-    for (count = DAP_Data.swd_conf.turnaround; count != 0U; count--) {          \
-      SW_CLOCK_CYCLE();                                                         \
-    }                                                                           \
-    PIN_SWDIO_OUT_ENABLE();                                                     \
-    if ((DAP_Data.swd_conf.data_phase != 0U) &&                                 \
-        ((request & DAP_TRANSFER_RnW) == 0U)) {                                 \
-      PIN_SWDIO_OUT(0U);                                                        \
-      for (count = 33U; count != 0U; count--) {                                 \
-        SW_CLOCK_CYCLE();                                                       \
-      }                                                                         \
-    }                                                                           \
-    PIN_SWDIO_OUT(1U);                                                          \
-    return (uint8_t)ack;                                                        \
-  }                                                                             \
-                                                                                \
-  for (count = DAP_Data.swd_conf.turnaround + 33U; count != 0U; count--) {      \
-    SW_CLOCK_CYCLE();                                                           \
-  }                                                                             \
-  PIN_SWDIO_OUT_ENABLE();                                                       \
-  PIN_SWDIO_OUT(1U);                                                            \
-  return (uint8_t)ack;                                                          \
+/* Fast-path helpers: run from SRAM (.ramfunc) with 0 Flash wait states */
+#undef PIN_DELAY
+#define PIN_DELAY() PIN_DELAY_FAST()
+
+#define SW_FAST_READ_STEP(val, b)                                              \
+  PIN_SWCLK_CLR();                                                             \
+  PIN_DELAY_FAST();                                                            \
+  (b) = PIN_SWDIO_IN();                                                        \
+  PIN_SWCLK_SET();                                                             \
+  (val) = ((val) >> 1) | ((b) << 31);                                          \
+  PIN_DELAY_FAST()
+
+#define SW_FAST_WRITE_STEP(val)                                                \
+  PIN_SWDIO_OUT(val);                                                          \
+  PIN_SWCLK_CLR();                                                             \
+  (val) >>= 1;                                                                 \
+  PIN_DELAY_FAST();                                                            \
+  PIN_SWCLK_SET();                                                             \
+  PIN_DELAY_FAST()
+
+__attribute__((section(".ramfunc"), noinline)) static uint8_t
+SWD_TransferFast(uint32_t request, uint32_t *data) {
+  uint32_t ack;
+  uint32_t bit;
+  uint32_t value;
+  uint32_t parity;
+  uint32_t count;
+
+  parity = 0U;
+  SW_WRITE_BIT(1U);
+  bit = request >> 0;
+  SW_WRITE_BIT(bit);
+  parity += bit;
+  bit = request >> 1;
+  SW_WRITE_BIT(bit);
+  parity += bit;
+  bit = request >> 2;
+  SW_WRITE_BIT(bit);
+  parity += bit;
+  bit = request >> 3;
+  SW_WRITE_BIT(bit);
+  parity += bit;
+  SW_WRITE_BIT(parity);
+  SW_WRITE_BIT(0U);
+  SW_WRITE_BIT(1U);
+
+  PIN_SWDIO_OUT_DISABLE();
+  for (count = DAP_Data.swd_conf.turnaround; count != 0U; count--) {
+    SW_CLOCK_CYCLE();
+  }
+
+  SW_READ_BIT(bit);
+  ack = bit << 0;
+  SW_READ_BIT(bit);
+  ack |= bit << 1;
+  SW_READ_BIT(bit);
+  ack |= bit << 2;
+
+  if (ack == DAP_TRANSFER_OK) {
+    if ((request & DAP_TRANSFER_RnW) != 0U) {
+      value = 0U;
+      for (count = 4U; count != 0U; count--) {
+        SW_FAST_READ_STEP(value, bit);
+        SW_FAST_READ_STEP(value, bit);
+        SW_FAST_READ_STEP(value, bit);
+        SW_FAST_READ_STEP(value, bit);
+        SW_FAST_READ_STEP(value, bit);
+        SW_FAST_READ_STEP(value, bit);
+        SW_FAST_READ_STEP(value, bit);
+        SW_FAST_READ_STEP(value, bit);
+      }
+      SW_READ_BIT(bit);
+      parity = swd_parity32(value);
+      if (((parity ^ bit) & 1U) != 0U) {
+        ack = DAP_TRANSFER_ERROR;
+      }
+      if (data != 0) {
+        *data = value;
+      }
+      for (count = DAP_Data.swd_conf.turnaround; count != 0U; count--) {
+        SW_CLOCK_CYCLE();
+      }
+      PIN_SWDIO_OUT_ENABLE();
+    } else {
+      for (count = DAP_Data.swd_conf.turnaround; count != 0U; count--) {
+        SW_CLOCK_CYCLE();
+      }
+      PIN_SWDIO_OUT_ENABLE();
+      value = *data;
+      parity = swd_parity32(value);
+      for (count = 4U; count != 0U; count--) {
+        SW_FAST_WRITE_STEP(value);
+        SW_FAST_WRITE_STEP(value);
+        SW_FAST_WRITE_STEP(value);
+        SW_FAST_WRITE_STEP(value);
+        SW_FAST_WRITE_STEP(value);
+        SW_FAST_WRITE_STEP(value);
+        SW_FAST_WRITE_STEP(value);
+        SW_FAST_WRITE_STEP(value);
+      }
+      SW_WRITE_BIT(parity);
+    }
+    if ((request & DAP_TRANSFER_TIMESTAMP) != 0U) {
+      DAP_Data.timestamp = TIMESTAMP_GET();
+    }
+    count = DAP_Data.transfer.idle_cycles;
+    if (count != 0U) {
+      PIN_SWDIO_OUT(0U);
+      for (; count != 0U; count--) {
+        SW_CLOCK_CYCLE();
+      }
+    }
+    PIN_SWDIO_OUT(1U);
+    return (uint8_t)ack;
+  }
+
+  if ((ack == DAP_TRANSFER_WAIT) || (ack == DAP_TRANSFER_FAULT)) {
+    if ((DAP_Data.swd_conf.data_phase != 0U) &&
+        ((request & DAP_TRANSFER_RnW) != 0U)) {
+      for (count = 33U; count != 0U; count--) {
+        SW_CLOCK_CYCLE();
+      }
+    }
+    for (count = DAP_Data.swd_conf.turnaround; count != 0U; count--) {
+      SW_CLOCK_CYCLE();
+    }
+    PIN_SWDIO_OUT_ENABLE();
+    if ((DAP_Data.swd_conf.data_phase != 0U) &&
+        ((request & DAP_TRANSFER_RnW) == 0U)) {
+      PIN_SWDIO_OUT(0U);
+      for (count = 33U; count != 0U; count--) {
+        SW_CLOCK_CYCLE();
+      }
+    }
+    PIN_SWDIO_OUT(1U);
+    return (uint8_t)ack;
+  }
+
+  for (count = DAP_Data.swd_conf.turnaround + 33U; count != 0U; count--) {
+    SW_CLOCK_CYCLE();
+  }
+  PIN_SWDIO_OUT_ENABLE();
+  PIN_SWDIO_OUT(1U);
+  return (uint8_t)ack;
 }
 
 #undef PIN_DELAY
-#define PIN_DELAY() PIN_DELAY_FAST()
-SWD_TRANSFER_FUNCTION(Fast)
-
-#undef PIN_DELAY
 #define PIN_DELAY() PIN_DELAY_SLOW(DAP_Data.clock_delay)
-SWD_TRANSFER_FUNCTION(Slow)
+
+static uint8_t SWD_TransferSlow(uint32_t request, uint32_t *data) {
+  uint32_t ack;
+  uint32_t bit;
+  uint32_t value;
+  uint32_t parity;
+  uint32_t count;
+
+  parity = 0U;
+  SW_WRITE_BIT(1U);
+  bit = request >> 0;
+  SW_WRITE_BIT(bit);
+  parity += bit;
+  bit = request >> 1;
+  SW_WRITE_BIT(bit);
+  parity += bit;
+  bit = request >> 2;
+  SW_WRITE_BIT(bit);
+  parity += bit;
+  bit = request >> 3;
+  SW_WRITE_BIT(bit);
+  parity += bit;
+  SW_WRITE_BIT(parity);
+  SW_WRITE_BIT(0U);
+  SW_WRITE_BIT(1U);
+
+  PIN_SWDIO_OUT_DISABLE();
+  for (count = DAP_Data.swd_conf.turnaround; count != 0U; count--) {
+    SW_CLOCK_CYCLE();
+  }
+
+  SW_READ_BIT(bit);
+  ack = bit << 0;
+  SW_READ_BIT(bit);
+  ack |= bit << 1;
+  SW_READ_BIT(bit);
+  ack |= bit << 2;
+
+  if (ack == DAP_TRANSFER_OK) {
+    if ((request & DAP_TRANSFER_RnW) != 0U) {
+      value = 0U;
+      parity = 0U;
+      for (count = 32U; count != 0U; count--) {
+        SW_READ_BIT(bit);
+        parity += bit;
+        value >>= 1;
+        value |= bit << 31;
+      }
+      SW_READ_BIT(bit);
+      if (((parity ^ bit) & 1U) != 0U) {
+        ack = DAP_TRANSFER_ERROR;
+      }
+      if (data != 0) {
+        *data = value;
+      }
+      for (count = DAP_Data.swd_conf.turnaround; count != 0U; count--) {
+        SW_CLOCK_CYCLE();
+      }
+      PIN_SWDIO_OUT_ENABLE();
+    } else {
+      for (count = DAP_Data.swd_conf.turnaround; count != 0U; count--) {
+        SW_CLOCK_CYCLE();
+      }
+      PIN_SWDIO_OUT_ENABLE();
+      value = *data;
+      parity = 0U;
+      for (count = 32U; count != 0U; count--) {
+        SW_WRITE_BIT(value);
+        parity += value;
+        value >>= 1;
+      }
+      SW_WRITE_BIT(parity);
+    }
+    if ((request & DAP_TRANSFER_TIMESTAMP) != 0U) {
+      DAP_Data.timestamp = TIMESTAMP_GET();
+    }
+    count = DAP_Data.transfer.idle_cycles;
+    if (count != 0U) {
+      PIN_SWDIO_OUT(0U);
+      for (; count != 0U; count--) {
+        SW_CLOCK_CYCLE();
+      }
+    }
+    PIN_SWDIO_OUT(1U);
+    return (uint8_t)ack;
+  }
+
+  if ((ack == DAP_TRANSFER_WAIT) || (ack == DAP_TRANSFER_FAULT)) {
+    if ((DAP_Data.swd_conf.data_phase != 0U) &&
+        ((request & DAP_TRANSFER_RnW) != 0U)) {
+      for (count = 33U; count != 0U; count--) {
+        SW_CLOCK_CYCLE();
+      }
+    }
+    for (count = DAP_Data.swd_conf.turnaround; count != 0U; count--) {
+      SW_CLOCK_CYCLE();
+    }
+    PIN_SWDIO_OUT_ENABLE();
+    if ((DAP_Data.swd_conf.data_phase != 0U) &&
+        ((request & DAP_TRANSFER_RnW) == 0U)) {
+      PIN_SWDIO_OUT(0U);
+      for (count = 33U; count != 0U; count--) {
+        SW_CLOCK_CYCLE();
+      }
+    }
+    PIN_SWDIO_OUT(1U);
+    return (uint8_t)ack;
+  }
+
+  for (count = DAP_Data.swd_conf.turnaround + 33U; count != 0U; count--) {
+    SW_CLOCK_CYCLE();
+  }
+  PIN_SWDIO_OUT_ENABLE();
+  PIN_SWDIO_OUT(1U);
+  return (uint8_t)ack;
+}
 
 uint8_t SWD_Transfer(uint32_t request, uint32_t *data) {
   if (DAP_Data.fast_clock != 0U) {
