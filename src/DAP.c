@@ -949,6 +949,8 @@ end:
 //   return:   number of bytes in response (lower 16 bits)
 //             number of bytes in request (upper 16 bits)
 #if (DAP_JTAG != 0)
+static uint32_t DAP_Dummy_Transfer(const uint8_t *request, uint8_t *response);
+
 static uint32_t DAP_JTAG_Transfer(const uint8_t *request, uint8_t *response) {
   const
   uint8_t  *request_head;
@@ -979,10 +981,13 @@ static uint32_t DAP_JTAG_Transfer(const uint8_t *request, uint8_t *response) {
   post_read = 0U;
 
   // Device index (JTAP TAP)
-  DAP_Data.jtag_dev.index = *request++;
-  if (DAP_Data.jtag_dev.index >= DAP_Data.jtag_dev.count) {
-    goto end;
+  if (*request >= DAP_Data.jtag_dev.count) {
+    // LOCAL FIX (differs from the Arm reference): unknown TAP. Skip the
+    // requests the way the dummy transfer does, otherwise the rest of an
+    // ExecuteCommands packet is parsed from the middle of this command.
+    return DAP_Dummy_Transfer(request_head, response_head);
   }
+  DAP_Data.jtag_dev.index = *request++;
 
   request_count = *request++;
 

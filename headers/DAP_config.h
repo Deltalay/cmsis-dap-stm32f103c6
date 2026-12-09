@@ -30,6 +30,7 @@
 
 #include <stdint.h>
 #include "platform.h"
+#include "uart.h"
 
 void Delayms(uint32_t delay);
 
@@ -84,10 +85,12 @@ void Delayms(uint32_t delay);
 #define DAP_SWD                 1               ///< SWD Mode:  1 = available.
 
 /// Indicate that JTAG communication mode is available.
-#define DAP_JTAG                0               ///< JTAG Mode: 0 = not wired.
+/// JTAG shares the SWD pins (TMS = PA2, TCK = PA4) and borrows the UART pins
+/// (TDI = PA9, TDO = PA10). While a JTAG session is connected the UART is off.
+#define DAP_JTAG                1               ///< JTAG Mode: 1 = available.
 
 /// Configure maximum number of JTAG devices on the scan chain.
-#define DAP_JTAG_DEV_CNT        1U
+#define DAP_JTAG_DEV_CNT        4U
 
 /// Default communication mode on the Debug Access Port.
 #define DAP_DEFAULT_PORT        1U              ///< Default Port Mode: 1 = SWD.
@@ -186,13 +189,30 @@ static inline uint8_t DAP_GetProductFirmwareVersionString(char *str) {
 @{
 */
 
-/** Setup JTAG I/O pins (Unused in SWD-only build). */
+/** Setup JTAG I/O pins: TMS (PA2), TCK (PA4), TDI (PA9), TDO (PA10), nRESET (PA6).
+ *  PA9/PA10 are also the UART pins, so the UART is stopped and released first. */
 static inline void PORT_JTAG_SETUP (void) {
-  ;
+  uart_hw_pins_claim();
+
+  RCC_APB2ENR |= (1UL << 2) | (1UL << 3);
+
+  // Preload idle levels (TMS, TCK, nRESET, TDI high; TDO pull-up) before changing modes.
+  GPIOA_BSRR = (1UL << 2) | (1UL << 4) | (1UL << 6) | (1UL << 9) | (1UL << 10);
+
+  // PA2 (TMS) and PA4 (TCK): push-pull 50 MHz; PA6 (nRESET): open-drain 50 MHz.
+  GPIOA_CRL &= ~((0xFUL << (2 * 4)) | (0xFUL << (4 * 4)) | (0xFUL << (6 * 4)));
+  GPIOA_CRL |=  ((0x3UL << (2 * 4)) | (0x3UL << (4 * 4)) | (0x7UL << (6 * 4)));
+
+  // PA9 (TDI): push-pull 50 MHz output; PA10 (TDO): input with pull-up.
+  GPIOA_CRH &= ~((0xFUL << ((9 - 8) * 4)) | (0xFUL << ((10 - 8) * 4)));
+  GPIOA_CRH |=  ((0x3UL << ((9 - 8) * 4)) | (0x8UL << ((10 - 8) * 4)));
 }
 
 /** Setup SWD I/O pins: SWCLK (PA4), SWDIO (PA2), and nRESET (PA6). */
 static inline void PORT_SWD_SETUP (void) {
+  // Give PA9/PA10 back to the UART if a JTAG session had them.
+  uart_hw_pins_release();
+
   // 1. Enable GPIOA and GPIOB Peripheral Clocks
   RCC_APB2ENR |= (1UL << 2) | (1UL << 3);
 
@@ -218,6 +238,9 @@ static inline void PORT_OFF (void) {
   GPIOA_BSRR = (1UL << 2) | (1UL << 4) | (1UL << 6);
   GPIOA_CRL &= ~((0xFUL << (2 * 4)) | (0xFUL << (4 * 4)) | (0xFUL << (6 * 4)));
   GPIOA_CRL |=  ((0x4UL << (2 * 4)) | (0x4UL << (4 * 4)) | (0x4UL << (6 * 4)));
+
+  // Hand PA9/PA10 back to the UART (does nothing if JTAG never had them).
+  uart_hw_pins_release();
 }
 
 
@@ -275,19 +298,25 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE (void) {
 }
 
 
-// TDI / TDO / nTRST Pin I/O (Unused in SWD mode) ----------
+// TDI / TDO Pin I/O (JTAG only): TDI = PA9, TDO = PA10 ------------
 
 __STATIC_FORCEINLINE uint32_t PIN_TDI_IN (void) {
-  return (0U);
+  return ((GPIOA_IDR & (1UL << 9)) ? 1U : 0U);
 }
 
 __STATIC_FORCEINLINE void PIN_TDI_OUT (uint32_t bit) {
-  (void)bit;
+  if (bit & 1U) {
+    GPIOA_BSRR = (1UL << 9);
+  } else {
+    GPIOA_BRR  = (1UL << 9);
+  }
 }
 
 __STATIC_FORCEINLINE uint32_t PIN_TDO_IN (void) {
-  return (0U);
+  return ((GPIOA_IDR & (1UL << 10)) ? 1U : 0U);
 }
+
+// nTRST is not wired: reads low, writes are ignored. JTAG resets itself with TMS.
 
 __STATIC_FORCEINLINE uint32_t PIN_nTRST_IN (void) {
   return (0U);

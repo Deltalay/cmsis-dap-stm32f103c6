@@ -1,8 +1,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "DAP_config.h"   /* before DAP.h: DAP.h tests DAP_SWD / DAP_JTAG */
 #include "DAP.h"
-#include "DAP_config.h"
 #include "platform.h"
 #include "uart.h"
 #include "usb_device.h"
@@ -608,7 +608,8 @@ void usb_cdc_poll(void) {
   uint16_t count;
   uint32_t primask;
 
-  if ((usb_configuration == 0U) || (cdc_active == 0U)) {
+  if ((usb_configuration == 0U) || (cdc_active == 0U) ||
+      (uart_hw_pins_available() == 0U)) {   /* JTAG session has PA9/PA10 */
     cdc_uart_stop();
     if (cdc_out_pending != 0U) {
       cdc_out_release();   /* UART not ours (or no host): drop, don't block */

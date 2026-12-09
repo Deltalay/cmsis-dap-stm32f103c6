@@ -22,13 +22,22 @@ int main(void) {
   uart_hw_init();
   platform_systick_init();
   usb_device_init();
+  platform_watchdog_init();
 
   for (;;) {
+    platform_watchdog_kick();
+
     if (usb_hid_read(request, &request_generation) != 0U) {
       LED_ACTIVITY_OUT(1U);
       activity_active = 1U;
       memset(response, 0, sizeof(response));
-      (void)DAP_ExecuteCommand(request, response);
+      if (dap_validate_request(request) != 0U) {
+        (void)DAP_ExecuteCommand(request, response);
+      } else {
+        /* Malformed or oversized request: answer "invalid" instead of
+         * letting the DAP code read or write past the 64-byte buffers. */
+        response[0] = ID_DAP_Invalid;
+      }
 
       do {
         write_status = usb_hid_write(response, request_generation);

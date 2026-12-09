@@ -31,6 +31,8 @@ LDLIBS := -lgcc
 SOURCES := \
   src/startup_stm32f103c6.c \
   src/system_stm32f1.c \
+  src/dap_validate.c \
+  src/JTAG_DP.c \
   src/memory.c \
   src/usb_device.c \
   src/SW_DP.c \

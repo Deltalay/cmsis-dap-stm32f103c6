@@ -1,7 +1,7 @@
 #include <stdint.h>
 
+#include "DAP_config.h"   /* before DAP.h: DAP.h tests DAP_SWD / DAP_JTAG */
 #include "DAP.h"
-#include "DAP_config.h"
 #include "platform.h"
 #include "uart.h"
 
@@ -36,6 +36,7 @@
 #define SR_NE             (1UL << 2)
 #define SR_ORE            (1UL << 3)
 #define SR_RXNE           (1UL << 5)
+#define SR_TC             (1UL << 6)
 #define SR_TXE            (1UL << 7)
 
 #define CR1_RE            (1UL << 2)
@@ -88,6 +89,7 @@ static volatile uint16_t tx_tail;
 static volatile uint8_t rx_errors;   /* DAP_UART_STATUS_* error bits */
 static volatile uint8_t rx_enabled;
 static volatile uint8_t tx_enabled;
+static volatile uint8_t pins_claimed;   /* JTAG owns PA9/PA10 */
 static volatile uint8_t rx_data_mask = 0xFFU;
 static uint8_t configured;
 static uint32_t frame_cr1;           /* M / PCE / PS bits of the frame format */
@@ -100,6 +102,11 @@ static uint32_t frame_cr1;           /* M / PCE / PS bits of the frame format */
 static void uart_apply(void) {
   uint32_t cr1 = frame_cr1;
   uint32_t crh = U_GPIOA_CRH;
+
+  if (pins_claimed != 0U) {
+    U_USART1_CR1 = 0U;             /* UART off; leave PA9/PA10 to JTAG */
+    return;
+  }
 
   if (rx_enabled != 0U) {
     cr1 |= CR1_RE | CR1_RXNEIE;
@@ -119,9 +126,35 @@ static void uart_apply(void) {
   crh |= ((tx_enabled != 0U) ? PIN_AF_PP_50MHZ : PIN_INPUT_FLOAT) << TXD_SHIFT;
   crh |= ((rx_enabled != 0U) ? PIN_INPUT_PULL : PIN_INPUT_FLOAT) << RXD_SHIFT;
   U_GPIOA_BSRR = 1UL << 10;   /* PA10 ODR = 1 -> pull-up when in pull mode */
-  U_GPIOA_CRH = crh;
 
-  U_USART1_CR1 = cr1;
+  if (tx_enabled != 0U) {
+    /* Start the USART first (its TX output idles high), then give it the
+     * pin, so PA9 never shows a false start bit to the target. */
+    U_USART1_CR1 = cr1;
+    U_GPIOA_CRH = crh;
+  } else {
+    U_GPIOA_CRH = crh;
+    U_USART1_CR1 = cr1;
+  }
+}
+
+/* Let a byte that is already being shifted out finish before the USART is
+ * reconfigured or switched off. No new byte is loaded meanwhile. The wait is
+ * bounded (about 25 ms or more, longer than one character at 1.1 kbaud). */
+static void uart_tx_settle(void) {
+  uint32_t cr1 = U_USART1_CR1;
+  uint32_t primask;
+  uint32_t guard = 600000UL;
+
+  if (((cr1 & CR1_UE) == 0U) || ((cr1 & CR1_TE) == 0U)) {
+    return;
+  }
+  primask = platform_irq_save();
+  U_USART1_CR1 &= ~CR1_TXEIE;
+  platform_irq_restore(primask);
+  while (((U_USART1_SR & SR_TC) == 0U) && (guard != 0U)) {
+    guard--;
+  }
 }
 
 void uart_hw_init(void) {
@@ -138,6 +171,7 @@ void uart_hw_init(void) {
   rx_errors = 0U;
   rx_enabled = 0U;
   tx_enabled = 0U;
+  pins_claimed = 0U;
   rx_data_mask = 0xFFU;
   configured = 0U;
   frame_cr1 = 0U;
@@ -210,6 +244,7 @@ uint8_t uart_hw_configure(const uart_config_t *config, uint32_t *actual_baud) {
     return errors;   /* hardware untouched on a bad request */
   }
 
+  uart_tx_settle();
   primask = platform_irq_save();
   U_USART1_CR1 = 0U;                 /* UE=0 while changing frame format */
   U_USART1_BRR = divider;
@@ -225,7 +260,7 @@ uint8_t uart_hw_configure(const uart_config_t *config, uint32_t *actual_baud) {
 uint8_t uart_hw_rx_enable(uint8_t enable) {
   uint32_t primask;
 
-  if ((enable != 0U) && (configured == 0U)) {
+  if ((enable != 0U) && ((configured == 0U) || (pins_claimed != 0U))) {
     return 0U;
   }
   primask = platform_irq_save();
@@ -244,8 +279,11 @@ uint8_t uart_hw_rx_enable(uint8_t enable) {
 uint8_t uart_hw_tx_enable(uint8_t enable) {
   uint32_t primask;
 
-  if ((enable != 0U) && (configured == 0U)) {
+  if ((enable != 0U) && ((configured == 0U) || (pins_claimed != 0U))) {
     return 0U;
+  }
+  if (enable == 0U) {
+    uart_tx_settle();                /* let the byte in flight finish */
   }
   primask = platform_irq_save();
   tx_head = tx_tail;                 /* enabling or disabling drops queued data */
@@ -253,6 +291,35 @@ uint8_t uart_hw_tx_enable(uint8_t enable) {
   uart_apply();
   platform_irq_restore(primask);
   return 1U;
+}
+
+void uart_hw_pins_claim(void) {
+  uint32_t primask = platform_irq_save();
+
+  if (pins_claimed == 0U) {
+    pins_claimed = 1U;
+    rx_enabled = 0U;
+    tx_enabled = 0U;
+    rx_tail = rx_head;
+    tx_head = tx_tail;
+    rx_errors = 0U;
+    U_USART1_CR1 = 0U;
+  }
+  platform_irq_restore(primask);
+}
+
+void uart_hw_pins_release(void) {
+  uint32_t primask = platform_irq_save();
+
+  if (pins_claimed != 0U) {
+    pins_claimed = 0U;
+    uart_apply();                  /* UART stays off; pins return to floating inputs */
+  }
+  platform_irq_restore(primask);
+}
+
+uint8_t uart_hw_pins_available(void) {
+  return (pins_claimed == 0U) ? 1U : 0U;
 }
 
 uint8_t uart_hw_rx_enabled(void) {

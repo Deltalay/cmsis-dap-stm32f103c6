@@ -1,7 +1,7 @@
 #include <stdint.h>
 
-#include "DAP.h"
 #include "DAP_config.h"
+#include "DAP.h"
 #include "dap_validate.h"
 
 
@@ -184,6 +184,7 @@ static command_size_t validate_swd_sequence(const uint8_t *packet,
 static command_size_t validate_jtag_sequence(const uint8_t *packet,
                                              uint16_t offset) {
   uint16_t position;
+  uint16_t response = 2U;
   uint16_t bytes;
   uint16_t index;
   uint8_t count;
@@ -209,9 +210,17 @@ static command_size_t validate_jtag_sequence(const uint8_t *packet,
       return invalid_size();
     }
     position += bytes;
+#if (DAP_JTAG != 0)
+    if ((info & JTAG_SEQUENCE_TDO) != 0U) {
+      response += bytes; /* captured TDO data is returned */
+    }
+#endif
+    if (response > PACKET_SIZE) {
+      return invalid_size();
+    }
   }
 
-  return fixed_size(position - offset, 2U);
+  return fixed_size(position - offset, response);
 }
 
 static command_size_t validate_command(const uint8_t *packet, uint16_t offset) {
@@ -272,10 +281,20 @@ static command_size_t validate_command(const uint8_t *packet, uint16_t offset) {
       return invalid_size();
     }
     count = packet[offset + 1U];
+#if (DAP_JTAG != 0)
+    /* The DAP code stores one table entry per device with no bounds check. */
+    if (count > DAP_JTAG_DEV_CNT) {
+      return invalid_size();
+    }
+#endif
     return (fits(offset, 2U + count) != 0U) ? fixed_size(2U + count, 2U)
                                             : invalid_size();
   case ID_DAP_JTAG_IDCODE:
+#if (DAP_JTAG != 0)
+    return (fits(offset, 2U) != 0U) ? fixed_size(2U, 6U) : invalid_size();
+#else
     return (fits(offset, 2U) != 0U) ? fixed_size(2U, 2U) : invalid_size();
+#endif
 #if (DAP_UART != 0)
   case ID_DAP_UART_Transport:
     return (fits(offset, 2U) != 0U) ? fixed_size(2U, 2U) : invalid_size();

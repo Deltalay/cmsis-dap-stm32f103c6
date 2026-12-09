@@ -13,13 +13,13 @@
 
 #define UART_PARITY_NONE 0U
 #define UART_PARITY_EVEN 1U
-#define UART_PARITY_ODD 2U
+#define UART_PARITY_ODD  2U
 
 typedef struct {
   uint32_t baudrate;
-  uint8_t data_bits; /* 7 or 8 (5/6 are not supported by the hardware) */
-  uint8_t parity;    /* UART_PARITY_xxx; 7 data bits requires parity   */
-  uint8_t stop_bits; /* 1 or 2                                         */
+  uint8_t data_bits;   /* 7 or 8 (5/6 are not supported by the hardware) */
+  uint8_t parity;      /* UART_PARITY_xxx; 7 data bits requires parity   */
+  uint8_t stop_bits;   /* 1 or 2                                         */
 } uart_config_t;
 
 /* Call once at startup. Clocks USART1, leaves PA9/PA10 as floating inputs. */
@@ -48,6 +48,15 @@ uint16_t uart_hw_read(uint8_t *destination, uint16_t max_length);
 
 uint16_t uart_hw_rx_count(void);
 uint16_t uart_hw_tx_count(void);
+
+/*
+ * PA9/PA10 can be borrowed for JTAG (TDI/TDO). Claiming stops the UART and
+ * keeps it from touching the pins; releasing hands the pins back and the UART
+ * must be enabled again by its owner. Both are safe to call at any time.
+ */
+void uart_hw_pins_claim(void);
+void uart_hw_pins_release(void);
+uint8_t uart_hw_pins_available(void);
 
 /* Returns and clears DAP_UART_STATUS_RX_DATA_LOST/FRAMING/PARITY flags. */
 uint8_t uart_hw_take_errors(void);
