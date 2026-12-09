@@ -102,7 +102,7 @@ void Delayms(uint32_t delay);
 #define DAP_PACKET_SIZE         64U             ///< Set to 64 for STM32F103 FS-USB.
 
 /// Maximum Package Buffers for Command and Response data (save SRAM on C6T6).
-#define DAP_PACKET_COUNT        1U              ///< 1 Buffer is ideal for 10KB SRAM.
+#define DAP_PACKET_COUNT        8U              ///< 1 Buffer is ideal for 10KB SRAM.
 
 /// Disable unused SWO Trace (saves Flash/RAM).
 #define SWO_UART                0

@@ -17,8 +17,8 @@ CPPFLAGS := -Iheaders \
             -DDAP_ACTIVITY_LED_ACTIVE_LOW=$(ACTIVITY_LED_ACTIVE_LOW) \
             -DDAP_POWER_LED_ACTIVE_LOW=$(POWER_LED_ACTIVE_LOW)
 
-CPUFLAGS := -mcpu=cortex-m3 -mthumb
-CFLAGS := $(CPUFLAGS) -std=c11 -Os -flto -g3 \
+CPUFLAGS := -mcpu=cortex-m3 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
+CFLAGS := $(CPUFLAGS) -std=c11 -Os -flto -g3 -funroll-loops \
           -ffreestanding -fno-builtin -ffunction-sections -fdata-sections \
           -Wall -Wextra -Wshadow -Wundef -Wconversion \
           -MMD -MP
@@ -51,7 +51,7 @@ HEX := $(BUILD_DIR)/$(TARGET).hex
 all: $(ELF) $(BIN) $(HEX) size
 
 $(BUILD_DIR):
-	mkdir -p $(BUILD_DIR)
+	mkdir $(BUILD_DIR)
 
 $(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@

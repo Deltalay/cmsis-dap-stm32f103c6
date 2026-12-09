@@ -1,12 +1,11 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "DAP_config.h"   /* before DAP.h: DAP.h tests DAP_SWD / DAP_JTAG */
+#include "DAP_config.h" /* before DAP.h: DAP.h tests DAP_SWD / DAP_JTAG */
 #include "DAP.h"
 #include "platform.h"
 #include "uart.h"
 #include "usb_device.h"
-
 
 #ifndef USB_DEVICE_VID
 #define USB_DEVICE_VID 0x1209
@@ -109,6 +108,12 @@
 #define CDC_BULK_PACKET_SIZE 64U
 #define CDC_NOTIFY_PACKET_SIZE 8U
 
+#define HID_RING_SIZE DAP_PACKET_COUNT
+#define HID_RING_MASK (HID_RING_SIZE - 1U)
+
+_Static_assert((HID_RING_SIZE >= 2U) && ((HID_RING_SIZE & HID_RING_MASK) == 0U),
+               "DAP_PACKET_COUNT must be a power of two >= 2");
+
 #define CDC_REQ_SET_LINE_CODING 0x20U
 #define CDC_REQ_GET_LINE_CODING 0x21U
 #define CDC_REQ_SET_CONTROL_LINE_STATE 0x22U
@@ -191,10 +196,9 @@ static const uint8_t hid_report_descriptor[] = {0x06U, 0x00U,
 
 static const uint8_t configuration_descriptor[] = {
     /* Configuration */
-    9U, USB_DESC_CONFIGURATION,
-    (uint8_t)(USB_CONFIG_TOTAL_LENGTH & 0xFFU),
-    (uint8_t)(USB_CONFIG_TOTAL_LENGTH >> 8),
-    USB_INTERFACE_COUNT, 1U, 0U, 0x80U, 50U,
+    9U, USB_DESC_CONFIGURATION, (uint8_t)(USB_CONFIG_TOTAL_LENGTH & 0xFFU),
+    (uint8_t)(USB_CONFIG_TOTAL_LENGTH >> 8), USB_INTERFACE_COUNT, 1U, 0U, 0x80U,
+    50U,
 
     /* Interface 0: HID (CMSIS-DAP) - must stay at offset 9 */
     9U, 0x04U, 0U, 0U, 2U, 0x03U, 0x00U, 0x00U, 0U,
@@ -240,9 +244,19 @@ static const uint8_t language_descriptor[] = {4U, USB_DESC_STRING, 0x09U,
                                               0x04U};
 
 static uint8_t string_descriptor[64];
-static uint8_t hid_out_packet[USB_HID_PACKET_SIZE];
-static volatile uint8_t hid_out_pending;
+
+static uint8_t hid_rx_ring[HID_RING_SIZE][USB_HID_PACKET_SIZE]
+    __attribute__((aligned(2)));
+static volatile uint8_t hid_rx_head;
+static volatile uint8_t hid_rx_tail;
+static volatile uint8_t hid_rx_nak;
+
+static uint8_t hid_tx_ring[HID_RING_SIZE][USB_HID_PACKET_SIZE]
+    __attribute__((aligned(2)));
+static volatile uint8_t hid_tx_head;
+static volatile uint8_t hid_tx_tail;
 static volatile uint8_t hid_tx_busy;
+
 static volatile uint8_t usb_configuration;
 static volatile uint8_t pending_address;
 static volatile uint32_t usb_generation;
@@ -256,6 +270,15 @@ static uint8_t ep0_tx_zlp;
 static uint8_t ep0_tx_more;
 /* Control OUT data stage still to be received (CDC SET_LINE_CODING). */
 static uint8_t ep0_out_request;
+
+static void hid_rings_reset(void) {
+  hid_rx_head = 0U;
+  hid_rx_tail = 0U;
+  hid_rx_nak = 0U;
+  hid_tx_head = 0U;
+  hid_tx_tail = 0U;
+  hid_tx_busy = 0U;
+}
 
 static void pma_write16(uint16_t offset, uint16_t value) {
   REG16(USB_PMA_BASE + ((uint32_t)offset * 2U)) = value;
@@ -467,8 +490,7 @@ static const uint8_t *get_descriptor(uint8_t type, uint8_t index,
 static void hid_endpoint_disable(void) {
   endpoint_set_tx_status(USB_ENDPOINT_HID, USB_EP_DISABLED);
   endpoint_set_rx_status(USB_ENDPOINT_HID, USB_EP_DISABLED);
-  hid_out_pending = 0U;
-  hid_tx_busy = 0U;
+  hid_rings_reset();
 }
 
 static void hid_endpoint_configure(void) {
@@ -477,8 +499,7 @@ static void hid_endpoint_configure(void) {
   btable_set_tx_count(USB_ENDPOINT_HID, 0U);
   btable_set_rx_address(USB_ENDPOINT_HID, PMA_EP1_RX);
   btable_set_rx_capacity(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
-  hid_out_pending = 0U;
-  hid_tx_busy = 0U;
+  hid_rings_reset();
   endpoint_set_tx_status(USB_ENDPOINT_HID, USB_EP_NAK_TX);
   endpoint_set_rx_status(USB_ENDPOINT_HID, USB_EP_VALID_RX);
 }
@@ -487,8 +508,8 @@ static void hid_endpoint_configure(void) {
 
 typedef struct {
   uint32_t rate;
-  uint8_t format;   /* 0 = 1 stop bit, 1 = 1.5, 2 = 2 */
-  uint8_t parity;   /* 0 none, 1 odd, 2 even, 3 mark, 4 space */
+  uint8_t format; /* 0 = 1 stop bit, 1 = 1.5, 2 = 2 */
+  uint8_t parity; /* 0 none, 1 odd, 2 even, 3 mark, 4 space */
   uint8_t bits;
 } cdc_line_coding_t;
 
@@ -500,7 +521,8 @@ static volatile uint8_t cdc_out_pending;
 static volatile uint8_t cdc_in_busy;
 static volatile uint8_t cdc_in_zlp;
 static volatile uint8_t cdc_dtr;
-static volatile uint8_t cdc_active = 1U; /* CDC owns the UART (DAP transport 1) */
+static volatile uint8_t cdc_active =
+    1U; /* CDC owns the UART (DAP transport 1) */
 static volatile uint8_t cdc_config_dirty;
 static uint8_t cdc_uart_running;
 
@@ -592,10 +614,10 @@ static void cdc_apply_line_coding(const cdc_line_coding_t *coding) {
 
   config.baudrate = coding->rate;
   config.data_bits = coding->bits;
-  config.parity = (coding->parity == 1U)
-                      ? UART_PARITY_ODD
-                      : ((coding->parity == 2U) ? UART_PARITY_EVEN
-                                                : UART_PARITY_NONE);
+  config.parity =
+      (coding->parity == 1U)
+          ? UART_PARITY_ODD
+          : ((coding->parity == 2U) ? UART_PARITY_EVEN : UART_PARITY_NONE);
   config.stop_bits = (coding->format == 2U) ? 2U : 1U;
   (void)uart_hw_configure(&config, &actual);
 }
@@ -609,10 +631,10 @@ void usb_cdc_poll(void) {
   uint32_t primask;
 
   if ((usb_configuration == 0U) || (cdc_active == 0U) ||
-      (uart_hw_pins_available() == 0U)) {   /* JTAG session has PA9/PA10 */
+      (uart_hw_pins_available() == 0U)) { /* JTAG session has PA9/PA10 */
     cdc_uart_stop();
     if (cdc_out_pending != 0U) {
-      cdc_out_release();   /* UART not ours (or no host): drop, don't block */
+      cdc_out_release(); /* UART not ours (or no host): drop, don't block */
     }
     return;
   }
@@ -639,8 +661,9 @@ void usb_cdc_poll(void) {
   if (cdc_out_pending != 0U) {
     if (cdc_uart_running != 0U) {
       cdc_out_offset = (uint16_t)(cdc_out_offset +
-          uart_hw_write(&cdc_out_buffer[cdc_out_offset],
-                        (uint16_t)(cdc_out_length - cdc_out_offset)));
+                                  uart_hw_write(&cdc_out_buffer[cdc_out_offset],
+                                                (uint16_t)(cdc_out_length -
+                                                           cdc_out_offset)));
     } else {
       cdc_out_offset = cdc_out_length;
     }
@@ -650,7 +673,8 @@ void usb_cdc_poll(void) {
   }
 
   if (cdc_in_busy == 0U) {
-    count = (cdc_uart_running != 0U) ? uart_hw_read(buffer, sizeof(buffer)) : 0U;
+    count =
+        (cdc_uart_running != 0U) ? uart_hw_read(buffer, sizeof(buffer)) : 0U;
     /* A full 64-byte packet is not a complete transfer for the host; follow
      * it with a zero-length packet once the data runs out. */
     if ((count != 0U) || (cdc_in_zlp != 0U)) {
@@ -723,6 +747,8 @@ static void endpoint_halt_clear(uint8_t number, uint8_t is_in) {
   if (is_in != 0U) {
     endpoint_reset_tx_toggle(number);
     if (number == USB_ENDPOINT_HID) {
+      hid_tx_head = 0U;
+      hid_tx_tail = 0U;
       hid_tx_busy = 0U;
     }
 #if USB_CDC_ENABLED
@@ -735,15 +761,15 @@ static void endpoint_halt_clear(uint8_t number, uint8_t is_in) {
   } else {
     endpoint_reset_rx_toggle(number);
     if (number == USB_ENDPOINT_HID) {
-      pending = hid_out_pending;
+      pending = hid_rx_nak;
     }
 #if USB_CDC_ENABLED
     if (number == USB_ENDPOINT_CDC_OUT) {
       pending = cdc_out_pending;
     }
 #endif
-    endpoint_set_rx_status(number, (pending == 0U) ? USB_EP_VALID_RX
-                                                   : USB_EP_NAK_RX);
+    endpoint_set_rx_status(number,
+                           (pending == 0U) ? USB_EP_VALID_RX : USB_EP_NAK_RX);
   }
 }
 
@@ -754,8 +780,7 @@ static void usb_bus_reset(void) {
   usb_generation++;
   hid_idle_rate = 0U;
   hid_protocol = 1U;
-  hid_out_pending = 0U;
-  hid_tx_busy = 0U;
+  hid_rings_reset();
   ep0_tx_more = 0U;
   ep0_out_request = 0U;
 
@@ -785,7 +810,7 @@ static void endpoint0_send_next(void) {
   if (ep0_tx_remaining != 0U) {
     ep0_tx_more = 1U;
   } else if ((ep0_tx_zlp != 0U) && (chunk == USB_EP0_PACKET_SIZE)) {
-    ep0_tx_zlp = 0U;       /* data was a multiple of 64: end with a ZLP */
+    ep0_tx_zlp = 0U; /* data was a multiple of 64: end with a ZLP */
     ep0_tx_more = 1U;
   } else {
     ep0_tx_more = 0U;
@@ -801,7 +826,8 @@ static void endpoint0_send_limited(const uint8_t *data, uint16_t available,
   ep0_tx_data = data;
   ep0_tx_remaining = length;
   ep0_tx_zlp = ((length < requested) && ((length % USB_EP0_PACKET_SIZE) == 0U))
-                   ? 1U : 0U;
+                   ? 1U
+                   : 0U;
   if (length == 0U) {
     ep0_tx_zlp = 0U;
   }
@@ -856,7 +882,8 @@ static void handle_standard_setup(const uint8_t setup[8]) {
 
   case USB_REQ_GET_STATUS:
     if (((setup[0] & USB_RECIPIENT_MASK) == USB_RECIPIENT_ENDPOINT) &&
-        (endpoint_exists((uint8_t)(index & 0x7FU), (uint8_t)((index >> 7) & 1U)) != 0U)) {
+        (endpoint_exists((uint8_t)(index & 0x7FU),
+                         (uint8_t)((index >> 7) & 1U)) != 0U)) {
       uint16_t endpoint = USB_EP((uint8_t)(index & 0x7FU));
       if (((index & 0x80U) != 0U &&
            (endpoint & USB_EP_STAT_TX) == USB_EP_STALL_TX) ||
@@ -871,8 +898,10 @@ static void handle_standard_setup(const uint8_t setup[8]) {
   case USB_REQ_CLEAR_FEATURE:
     if (((setup[0] & USB_RECIPIENT_MASK) == USB_RECIPIENT_ENDPOINT) &&
         (value == 0U) &&
-        (endpoint_exists((uint8_t)(index & 0x7FU), (uint8_t)((index >> 7) & 1U)) != 0U)) {
-      endpoint_halt_clear((uint8_t)(index & 0x7FU), (uint8_t)((index >> 7) & 1U));
+        (endpoint_exists((uint8_t)(index & 0x7FU),
+                         (uint8_t)((index >> 7) & 1U)) != 0U)) {
+      endpoint_halt_clear((uint8_t)(index & 0x7FU),
+                          (uint8_t)((index >> 7) & 1U));
       endpoint0_send(0, 0U);
     } else {
       endpoint0_stall();
@@ -882,7 +911,8 @@ static void handle_standard_setup(const uint8_t setup[8]) {
   case USB_REQ_SET_FEATURE:
     if (((setup[0] & USB_RECIPIENT_MASK) == USB_RECIPIENT_ENDPOINT) &&
         (value == 0U) &&
-        (endpoint_exists((uint8_t)(index & 0x7FU), (uint8_t)((index >> 7) & 1U)) != 0U)) {
+        (endpoint_exists((uint8_t)(index & 0x7FU),
+                         (uint8_t)((index >> 7) & 1U)) != 0U)) {
       if ((index & 0x80U) != 0U) {
         endpoint_set_tx_status((uint8_t)(index & 0x7FU), USB_EP_STALL_TX);
       } else {
@@ -978,7 +1008,7 @@ static void handle_cdc_setup(const uint8_t setup[8]) {
   switch (request) {
   case CDC_REQ_SET_LINE_CODING:
     if (((setup[0] & 0x80U) == 0U) && (length == CDC_LINE_CODING_SIZE)) {
-      ep0_out_request = CDC_REQ_SET_LINE_CODING;   /* data stage follows */
+      ep0_out_request = CDC_REQ_SET_LINE_CODING; /* data stage follows */
     } else {
       endpoint0_stall();
     }
@@ -1083,26 +1113,50 @@ static void handle_endpoint0_tx(void) {
 
 static void handle_hid_rx(void) {
   uint16_t count = btable_get_rx_count(USB_ENDPOINT_HID);
+  uint8_t *slot;
 
-  if ((usb_configuration != 0U) && (hid_out_pending == 0U)) {
-    memset(hid_out_packet, 0, sizeof(hid_out_packet));
-    if (count > USB_HID_PACKET_SIZE) {
-      count = USB_HID_PACKET_SIZE;
-    }
-    pma_read(PMA_EP1_RX, hid_out_packet, count);
-    if ((count != 0U) && (hid_out_packet[0] == ID_DAP_TransferAbort)) {
-      DAP_TransferAbort = 1U;
-      btable_set_rx_capacity(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
-      endpoint_set_rx_status(USB_ENDPOINT_HID, USB_EP_VALID_RX);
-    } else {
-      hid_out_pending = 1U;
-    }
+  if ((usb_configuration == 0U) ||
+      ((uint8_t)(hid_rx_head - hid_rx_tail) >= HID_RING_SIZE)) {
+    hid_rx_nak = 1U;
+    return;
+  }
+
+  slot = hid_rx_ring[hid_rx_head & HID_RING_MASK];
+  if (count > USB_HID_PACKET_SIZE) {
+    count = USB_HID_PACKET_SIZE;
+  }
+  pma_read(PMA_EP1_RX, slot, count);
+  if (count < USB_HID_PACKET_SIZE) {
+    memset(slot + count, 0, USB_HID_PACKET_SIZE - count);
+  }
+
+  if ((count != 0U) && (slot[0] == ID_DAP_TransferAbort)) {
+    DAP_TransferAbort = 1U;
+    btable_set_rx_capacity(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
+    endpoint_set_rx_status(USB_ENDPOINT_HID, USB_EP_VALID_RX);
+    return;
+  }
+
+  hid_rx_head = (uint8_t)(hid_rx_head + 1U);
+  if ((uint8_t)(hid_rx_head - hid_rx_tail) < HID_RING_SIZE) {
+    btable_set_rx_capacity(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
+    endpoint_set_rx_status(USB_ENDPOINT_HID, USB_EP_VALID_RX);
+  } else {
+    hid_rx_nak = 1U;
   }
 }
 
 static void handle_hid_tx(void) {
-  hid_tx_busy = 0U;
-  endpoint_set_tx_status(USB_ENDPOINT_HID, USB_EP_NAK_TX);
+  if ((usb_configuration != 0U) && (hid_tx_head != hid_tx_tail)) {
+    pma_write(PMA_EP1_TX, hid_tx_ring[hid_tx_tail & HID_RING_MASK],
+              USB_HID_PACKET_SIZE);
+    hid_tx_tail = (uint8_t)(hid_tx_tail + 1U);
+    btable_set_tx_count(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
+    endpoint_set_tx_status(USB_ENDPOINT_HID, USB_EP_VALID_TX);
+  } else {
+    hid_tx_busy = 0U;
+    endpoint_set_tx_status(USB_ENDPOINT_HID, USB_EP_NAK_TX);
+  }
 }
 
 void USB_LP_CAN1_RX0_IRQHandler(void) {
@@ -1192,18 +1246,31 @@ void usb_device_init(void) {
 
 uint8_t usb_hid_read(uint8_t packet[USB_HID_PACKET_SIZE],
                      uint32_t *generation) {
-  uint32_t primask = platform_irq_save();
+  uint32_t gen;
+  uint8_t tail;
+  uint32_t primask;
 
-  if (hid_out_pending == 0U) {
+  gen = usb_generation;
+  tail = hid_rx_tail;
+  if (hid_rx_head == tail) {
+    return 0U;
+  }
+
+  memcpy(packet, hid_rx_ring[tail & HID_RING_MASK], USB_HID_PACKET_SIZE);
+
+  primask = platform_irq_save();
+  if (gen != usb_generation) {
+    /* USB reset or re-configuration occurred mid-copy; discard cleanly. */
     platform_irq_restore(primask);
     return 0U;
   }
 
-  memcpy(packet, hid_out_packet, USB_HID_PACKET_SIZE);
-  *generation = usb_generation;
+  hid_rx_tail = (uint8_t)(tail + 1U);
+  *generation = gen;
   DAP_TransferAbort = 0U;
-  hid_out_pending = 0U;
-  if (usb_configuration != 0U) {
+
+  if ((hid_rx_nak != 0U) && (usb_configuration != 0U)) {
+    hid_rx_nak = 0U;
     btable_set_rx_capacity(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
     endpoint_set_rx_status(USB_ENDPOINT_HID, USB_EP_VALID_RX);
   }
@@ -1214,21 +1281,39 @@ uint8_t usb_hid_read(uint8_t packet[USB_HID_PACKET_SIZE],
 
 uint8_t usb_hid_write(const uint8_t packet[USB_HID_PACKET_SIZE],
                       uint32_t generation) {
-  uint32_t primask = platform_irq_save();
+  uint8_t head;
+  uint32_t primask;
 
+  if (hid_tx_busy != 0U) {
+    head = hid_tx_head;
+    if ((uint8_t)(head - hid_tx_tail) >= HID_RING_SIZE) {
+      return USB_HID_WRITE_BUSY;
+    }
+    memcpy(hid_tx_ring[head & HID_RING_MASK], packet, USB_HID_PACKET_SIZE);
+  }
+
+  primask = platform_irq_save();
   if (generation != usb_generation) {
     platform_irq_restore(primask);
     return USB_HID_WRITE_STALE;
   }
-  if ((usb_configuration == 0U) || (hid_tx_busy != 0U)) {
+  if (usb_configuration == 0U) {
     platform_irq_restore(primask);
     return USB_HID_WRITE_BUSY;
   }
 
-  hid_tx_busy = 1U;
-  pma_write(PMA_EP1_TX, packet, USB_HID_PACKET_SIZE);
-  btable_set_tx_count(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
-  endpoint_set_tx_status(USB_ENDPOINT_HID, USB_EP_VALID_TX);
+  if (hid_tx_busy == 0U) {
+    hid_tx_busy = 1U;
+    pma_write(PMA_EP1_TX, packet, USB_HID_PACKET_SIZE);
+    btable_set_tx_count(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
+    endpoint_set_tx_status(USB_ENDPOINT_HID, USB_EP_VALID_TX);
+  } else {
+    if ((uint8_t)(hid_tx_head - hid_tx_tail) >= HID_RING_SIZE) {
+      platform_irq_restore(primask);
+      return USB_HID_WRITE_BUSY;
+    }
+    hid_tx_head = (uint8_t)(hid_tx_head + 1U);
+  }
 
   platform_irq_restore(primask);
   return USB_HID_WRITE_OK;
