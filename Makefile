@@ -17,17 +17,17 @@ CPPFLAGS := -Iheaders \
             -DDAP_ACTIVITY_LED_ACTIVE_LOW=$(ACTIVITY_LED_ACTIVE_LOW) \
             -DDAP_POWER_LED_ACTIVE_LOW=$(POWER_LED_ACTIVE_LOW)
 
-CPUFLAGS := -mcpu=cortex-m3 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
-CFLAGS := $(CPUFLAGS) -std=c11 -Os -flto -g3 -funroll-loops \
+CPUFLAGS := -mcpu=cortex-m3 -mthumb
+CFLAGS := $(CPUFLAGS) -std=c11 -Os -flto -g3 \
           -ffreestanding -fno-builtin -ffunction-sections -fdata-sections \
           -Wall -Wextra -Wshadow -Wundef -Wconversion \
           -MMD -MP
-LDFLAGS := $(CPUFLAGS) -flto -nostartfiles -nostdlib \
+LDFLAGS := $(CPUFLAGS) -Os -flto -nostartfiles -nostdlib \
            -Tlinker/stm32f103c6.ld \
-           -Wl,--gc-sections -Wl,-Map=$(BUILD_DIR)/$(TARGET).map
+           -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+           -Wl,-Map=$(BUILD_DIR)/$(TARGET).map
 LDLIBS := -lgcc
 
-# dap_validate.c omitted to reduce Flash footprint
 SOURCES := \
   src/startup_stm32f103c6.c \
   src/system_stm32f1.c \
@@ -52,6 +52,10 @@ all: $(ELF) $(BIN) $(HEX) size
 
 $(BUILD_DIR):
 	mkdir $(BUILD_DIR)
+
+# Keep SWD bit-banging fully unrolled and speed-optimized without LTO downgrading it to -Os
+$(BUILD_DIR)/SW_DP.o: src/SW_DP.c | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -O3 -funroll-loops -fno-lto -c $< -o $@
 
 $(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@

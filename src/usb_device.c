@@ -44,6 +44,7 @@
 #define USB_EP_STAT_TX 0x0030U
 #define USB_EP_ADDRESS 0x000FU
 
+#define USB_EP_TYPE_BULK 0x0000U
 #define USB_EP_TYPE_CONTROL 0x0200U
 #define USB_EP_TYPE_INTERRUPT 0x0600U
 #define USB_EP_DISABLED 0x0000U
@@ -69,49 +70,50 @@
 #define USB_DADDR_EF 0x0080U
 
 #define USB_ENDPOINT_CONTROL 0U
-#define USB_ENDPOINT_HID 1U
+#define USB_ENDPOINT_DAP 1U
 #define USB_ENDPOINT_CDC_INT 2U
 #define USB_ENDPOINT_CDC_OUT 3U
 #define USB_ENDPOINT_CDC_IN 4U
 
 #define PMA_EP0_TX 0x0040U
 #define PMA_EP0_RX 0x0080U
-#define PMA_EP1_TX 0x00C0U
-#define PMA_EP1_RX 0x0100U
-#define PMA_EP2_TX 0x0140U /* CDC notification (8 bytes)  */
-#define PMA_EP3_RX 0x0150U /* CDC bulk OUT (64 bytes)     */
-#define PMA_EP4_TX 0x0190U /* CDC bulk IN  (64 bytes)     */
+#define PMA_EP1_TX 0x00C0U /* CMSIS-DAP v2 bulk IN  (64 bytes) */
+#define PMA_EP1_RX 0x0100U /* CMSIS-DAP v2 bulk OUT (64 bytes) */
+#define PMA_EP2_TX 0x0140U /* CDC notification (8 bytes)       */
+#define PMA_EP3_RX 0x0150U /* CDC bulk OUT (64 bytes)          */
+#define PMA_EP4_TX 0x0190U /* CDC bulk IN  (64 bytes)          */
 
 /* CDC ACM virtual COM port bridged to USART1 (needs DAP_UART and
- * DAP_UART_USB_COM_PORT). With it disabled this is the original HID-only
+ * DAP_UART_USB_COM_PORT). With it disabled this is a CMSIS-DAP v2 Bulk-only
  * device. */
 #if (DAP_UART != 0) && (DAP_UART_USB_COM_PORT != 0)
 #define USB_CDC_ENABLED 1
 #define USB_INTERFACE_COUNT 3U
-#define USB_CONFIG_TOTAL_LENGTH 107U
-#define USB_DEVICE_CLASS 0xEFU    /* Miscellaneous        */
-#define USB_DEVICE_SUBCLASS 0x02U /* Common class         */
+#define USB_CONFIG_TOTAL_LENGTH 98U
+#define USB_DEVICE_CLASS 0xEFU    /* Miscellaneous         */
+#define USB_DEVICE_SUBCLASS 0x02U /* Common class          */
 #define USB_DEVICE_PROTOCOL 0x01U /* Interface Association */
 #define USB_DEVICE_BCD_HI 0x02U
+#define MSOS20_DESC_SET_TOTAL_LEN 178U
 #else
 #define USB_CDC_ENABLED 0
 #define USB_INTERFACE_COUNT 1U
-#define USB_CONFIG_TOTAL_LENGTH 41U
+#define USB_CONFIG_TOTAL_LENGTH 32U
 #define USB_DEVICE_CLASS 0x00U
 #define USB_DEVICE_SUBCLASS 0x00U
 #define USB_DEVICE_PROTOCOL 0x00U
 #define USB_DEVICE_BCD_HI 0x01U
+#define MSOS20_DESC_SET_TOTAL_LEN 162U
 #endif
 
 #define USB_EP0_PACKET_SIZE 64U
-#define USB_EP_TYPE_BULK 0x0000U
 #define CDC_BULK_PACKET_SIZE 64U
 #define CDC_NOTIFY_PACKET_SIZE 8U
 
-#define HID_RING_SIZE DAP_PACKET_COUNT
-#define HID_RING_MASK (HID_RING_SIZE - 1U)
+#define DAP_RING_SIZE DAP_PACKET_COUNT
+#define DAP_RING_MASK (DAP_RING_SIZE - 1U)
 
-_Static_assert((HID_RING_SIZE >= 2U) && ((HID_RING_SIZE & HID_RING_MASK) == 0U),
+_Static_assert((DAP_RING_SIZE >= 2U) && ((DAP_RING_SIZE & DAP_RING_MASK) == 0U),
                "DAP_PACKET_COUNT must be a power of two >= 2");
 
 #define CDC_REQ_SET_LINE_CODING 0x20U
@@ -139,60 +141,44 @@ _Static_assert((HID_RING_SIZE >= 2U) && ((HID_RING_SIZE & HID_RING_MASK) == 0U),
 #define USB_REQ_GET_INTERFACE 0x0AU
 #define USB_REQ_SET_INTERFACE 0x0BU
 
-#define HID_REQ_GET_REPORT 0x01U
-#define HID_REQ_GET_IDLE 0x02U
-#define HID_REQ_GET_PROTOCOL 0x03U
-#define HID_REQ_SET_IDLE 0x0AU
-#define HID_REQ_SET_PROTOCOL 0x0BU
-
 #define USB_DESC_DEVICE 0x01U
 #define USB_DESC_CONFIGURATION 0x02U
 #define USB_DESC_STRING 0x03U
-#define USB_DESC_HID 0x21U
-#define USB_DESC_REPORT 0x22U
+#define USB_DESC_BOS 0x0FU
 
 #define USB_RECIPIENT_MASK 0x1FU
 #define USB_RECIPIENT_ENDPOINT 0x02U
 #define USB_REQUEST_TYPE_MASK 0x60U
+#define USB_REQUEST_TYPE_STANDARD 0x00U
 #define USB_REQUEST_TYPE_CLASS 0x20U
+#define USB_REQUEST_TYPE_VENDOR 0x40U
+
+#define MSOS20_VENDOR_CODE 0x20U
+#define MSOS20_DESC_INDEX 0x0007U
 
 #define USB_EPREG_MASK                                                         \
   (USB_EP_CTR_RX | USB_EP_SETUP | USB_EP_TYPE | USB_EP_KIND | USB_EP_CTR_TX |  \
    USB_EP_ADDRESS)
 
-static const uint8_t device_descriptor[] = {18U,
-                                            USB_DESC_DEVICE,
-                                            0x00U,
-                                            0x02U,
-                                            USB_DEVICE_CLASS,
-                                            USB_DEVICE_SUBCLASS,
-                                            USB_DEVICE_PROTOCOL,
-                                            USB_EP0_PACKET_SIZE,
-                                            (uint8_t)(USB_DEVICE_VID & 0xFFU),
-                                            (uint8_t)(USB_DEVICE_VID >> 8),
-                                            (uint8_t)(USB_DEVICE_PID & 0xFFU),
-                                            (uint8_t)(USB_DEVICE_PID >> 8),
-                                            0x00U,
-                                            USB_DEVICE_BCD_HI,
-                                            1U,
-                                            2U,
-                                            3U,
-                                            1U};
-
-static const uint8_t hid_report_descriptor[] = {0x06U, 0x00U,
-                                                0xFFU, 0x09U,
-                                                0x01U, 0xA1U,
-                                                0x01U, 0x15U,
-                                                0x00U, 0x26U,
-                                                0xFFU, 0x00U,
-                                                0x75U, 0x08U,
-                                                0x95U, USB_HID_PACKET_SIZE,
-                                                0x09U, 0x01U,
-                                                0x81U, 0x02U,
-                                                0x95U, USB_HID_PACKET_SIZE,
-                                                0x09U, 0x01U,
-                                                0x91U, 0x02U,
-                                                0xC0U};
+static const uint8_t device_descriptor[] = {
+    18U,
+    USB_DESC_DEVICE,
+    0x01U, /* bcdUSB = 2.01 (required for BOS / MS OS 2.0) */
+    0x02U,
+    USB_DEVICE_CLASS,
+    USB_DEVICE_SUBCLASS,
+    USB_DEVICE_PROTOCOL,
+    USB_EP0_PACKET_SIZE,
+    (uint8_t)(USB_DEVICE_VID & 0xFFU),
+    (uint8_t)(USB_DEVICE_VID >> 8),
+    (uint8_t)(USB_DEVICE_PID & 0xFFU),
+    (uint8_t)(USB_DEVICE_PID >> 8),
+    0x01U, /* bcdDevice bumped so Windows drops stale HID driver cache */
+    USB_DEVICE_BCD_HI,
+    1U,
+    2U,
+    3U,
+    1U};
 
 static const uint8_t configuration_descriptor[] = {
     /* Configuration */
@@ -200,16 +186,12 @@ static const uint8_t configuration_descriptor[] = {
     (uint8_t)(USB_CONFIG_TOTAL_LENGTH >> 8), USB_INTERFACE_COUNT, 1U, 0U, 0x80U,
     50U,
 
-    /* Interface 0: HID (CMSIS-DAP) - must stay at offset 9 */
-    9U, 0x04U, 0U, 0U, 2U, 0x03U, 0x00U, 0x00U, 0U,
-    /* HID descriptor - must stay at offset 18 */
-    9U, USB_DESC_HID, 0x11U, 0x01U, 0U, 1U, USB_DESC_REPORT,
-    (uint8_t)(sizeof(hid_report_descriptor) & 0xFFU),
-    (uint8_t)(sizeof(hid_report_descriptor) >> 8),
-    /* EP1 OUT interrupt */
-    7U, 0x05U, 0x01U, 0x03U, USB_HID_PACKET_SIZE, 0U, 1U,
-    /* EP1 IN interrupt */
-    7U, 0x05U, 0x81U, 0x03U, USB_HID_PACKET_SIZE, 0U, 1U
+    /* Interface 0: Vendor Specific (CMSIS-DAP v2 Bulk), iInterface = 4 */
+    9U, 0x04U, 0U, 0U, 2U, 0xFFU, 0x00U, 0x00U, 4U,
+    /* EP1 OUT bulk */
+    7U, 0x05U, 0x01U, 0x02U, USB_DAP_PACKET_SIZE, 0U, 0U,
+    /* EP1 IN bulk */
+    7U, 0x05U, 0x81U, 0x02U, USB_DAP_PACKET_SIZE, 0U, 0U
 #if USB_CDC_ENABLED
     ,
     /* Interface Association: interfaces 1-2 form one CDC function */
@@ -240,28 +222,89 @@ static const uint8_t configuration_descriptor[] = {
 _Static_assert(sizeof(configuration_descriptor) == USB_CONFIG_TOTAL_LENGTH,
                "configuration descriptor length mismatch");
 
+/* Binary Device Object Store (BOS) descriptor with MS OS 2.0 Platform Cap. */
+static const uint8_t bos_descriptor[] = {
+    /* BOS Header */
+    5U, USB_DESC_BOS, 33U, 0U, 1U,
+
+    /* MS OS 2.0 Platform Capability Descriptor (28 bytes) */
+    28U, 0x10U, 0x05U, 0x00U,
+    /* UUID {D8DD60DF-4589-4CC7-9CD2-659D9E648A9F} */
+    0xDFU, 0x60U, 0xDDU, 0xD8U, 0x89U, 0x45U, 0xC7U, 0x4CU, 0x9CU, 0xD2U,
+    0x65U, 0x9DU, 0x9EU, 0x64U, 0x8AU, 0x9FU,
+    /* dwWindowsVersion = Windows 8.1 (0x06030000) */
+    0x00U, 0x00U, 0x03U, 0x06U,
+    /* wMSOSDescriptorSetTotalLength */
+    (uint8_t)(MSOS20_DESC_SET_TOTAL_LEN & 0xFFU),
+    (uint8_t)(MSOS20_DESC_SET_TOTAL_LEN >> 8),
+    /* bMS_VendorCode, bAltEnumCode */
+    MSOS20_VENDOR_CODE, 0x00U};
+
+_Static_assert(sizeof(bos_descriptor) == 33U, "BOS descriptor length mismatch");
+
+/* MS OS 2.0 Descriptor Set: binds WinUSB and CMSIS-DAP v2 GUID to IF 0. */
+static const uint8_t msos20_descriptor_set[] = {
+    /* Descriptor Set Header (10 bytes) */
+    0x0AU, 0x00U, 0x00U, 0x00U,
+    0x00U, 0x00U, 0x03U, 0x06U, /* Windows 8.1+ */
+    (uint8_t)(MSOS20_DESC_SET_TOTAL_LEN & 0xFFU),
+    (uint8_t)(MSOS20_DESC_SET_TOTAL_LEN >> 8),
+
+#if USB_CDC_ENABLED
+    /* Configuration Subset Header (8 bytes) */
+    0x08U, 0x00U, 0x01U, 0x00U, 0x00U, 0x00U,
+    (uint8_t)((MSOS20_DESC_SET_TOTAL_LEN - 10U) & 0xFFU),
+    (uint8_t)((MSOS20_DESC_SET_TOTAL_LEN - 10U) >> 8),
+
+    /* Function Subset Header for Interface 0 (8 bytes) */
+    0x08U, 0x00U, 0x02U, 0x00U, 0x00U, 0x00U,
+    (uint8_t)((MSOS20_DESC_SET_TOTAL_LEN - 18U) & 0xFFU),
+    (uint8_t)((MSOS20_DESC_SET_TOTAL_LEN - 18U) >> 8),
+#endif
+
+    /* Compatible ID Descriptor: "WINUSB" (20 bytes) */
+    0x14U, 0x00U, 0x03U, 0x00U,
+    'W', 'I', 'N', 'U', 'S', 'B', 0x00U, 0x00U,
+    0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
+
+    /* Registry Property Descriptor: DeviceInterfaceGUIDs (132 bytes) */
+    0x84U, 0x00U, 0x04U, 0x00U,
+    0x07U, 0x00U, /* REG_MULTI_SZ */
+    0x2AU, 0x00U, /* wPropertyNameLength = 42 bytes */
+    'D', 0U, 'e', 0U, 'v', 0U, 'i', 0U, 'c', 0U, 'e', 0U, 'I', 0U, 'n', 0U,
+    't', 0U, 'e', 0U, 'r', 0U, 'f', 0U, 'a', 0U, 'c', 0U, 'e', 0U, 'G', 0U,
+    'U', 0U, 'I', 0U, 'D', 0U, 's', 0U, 0U, 0U,
+    0x50U, 0x00U, /* wPropertyDataLength = 80 bytes */
+    '{', 0U, 'C', 0U, 'D', 0U, 'B', 0U, '3', 0U, 'B', 0U, '5', 0U, 'A', 0U,
+    'D', 0U, '-', 0U, '2', 0U, '9', 0U, '3', 0U, 'B', 0U, '-', 0U, '4', 0U,
+    '6', 0U, '6', 0U, '3', 0U, '-', 0U, 'A', 0U, 'A', 0U, '3', 0U, '6', 0U,
+    '-', 0U, '1', 0U, 'A', 0U, 'A', 0U, 'E', 0U, '4', 0U, '6', 0U, '4', 0U,
+    '6', 0U, '3', 0U, '7', 0U, '7', 0U, '6', 0U, '}', 0U, 0U, 0U, 0U, 0U};
+
+_Static_assert(sizeof(msos20_descriptor_set) == MSOS20_DESC_SET_TOTAL_LEN,
+               "MS OS 2.0 descriptor set length mismatch");
+
 static const uint8_t language_descriptor[] = {4U, USB_DESC_STRING, 0x09U,
                                               0x04U};
 
 static uint8_t string_descriptor[64];
 
-static uint8_t hid_rx_ring[HID_RING_SIZE][USB_HID_PACKET_SIZE]
+static uint8_t dap_rx_ring[DAP_RING_SIZE][USB_DAP_PACKET_SIZE]
     __attribute__((aligned(2)));
-static volatile uint8_t hid_rx_head;
-static volatile uint8_t hid_rx_tail;
-static volatile uint8_t hid_rx_nak;
+static volatile uint8_t dap_rx_head;
+static volatile uint8_t dap_rx_tail;
+static volatile uint8_t dap_rx_nak;
 
-static uint8_t hid_tx_ring[HID_RING_SIZE][USB_HID_PACKET_SIZE]
+static uint8_t dap_tx_ring[DAP_RING_SIZE][USB_DAP_PACKET_SIZE]
     __attribute__((aligned(2)));
-static volatile uint8_t hid_tx_head;
-static volatile uint8_t hid_tx_tail;
-static volatile uint8_t hid_tx_busy;
+static uint16_t dap_tx_len[DAP_RING_SIZE];
+static volatile uint8_t dap_tx_head;
+static volatile uint8_t dap_tx_tail;
+static volatile uint8_t dap_tx_busy;
 
 static volatile uint8_t usb_configuration;
 static volatile uint8_t pending_address;
 static volatile uint32_t usb_generation;
-static uint8_t hid_idle_rate;
-static uint8_t hid_protocol = 1U;
 
 /* Control IN data stage that spans several 64-byte packets. */
 static const uint8_t *ep0_tx_data;
@@ -271,13 +314,13 @@ static uint8_t ep0_tx_more;
 /* Control OUT data stage still to be received (CDC SET_LINE_CODING). */
 static uint8_t ep0_out_request;
 
-static void hid_rings_reset(void) {
-  hid_rx_head = 0U;
-  hid_rx_tail = 0U;
-  hid_rx_nak = 0U;
-  hid_tx_head = 0U;
-  hid_tx_tail = 0U;
-  hid_tx_busy = 0U;
+static void dap_rings_reset(void) {
+  dap_rx_head = 0U;
+  dap_rx_tail = 0U;
+  dap_rx_nak = 0U;
+  dap_tx_head = 0U;
+  dap_tx_tail = 0U;
+  dap_tx_busy = 0U;
 }
 
 static void pma_write16(uint16_t offset, uint16_t value) {
@@ -455,12 +498,9 @@ static const uint8_t *get_descriptor(uint8_t type, uint8_t index,
   case USB_DESC_CONFIGURATION:
     *length = sizeof(configuration_descriptor);
     return configuration_descriptor;
-  case USB_DESC_HID:
-    *length = 9U;
-    return &configuration_descriptor[18];
-  case USB_DESC_REPORT:
-    *length = sizeof(hid_report_descriptor);
-    return hid_report_descriptor;
+  case USB_DESC_BOS:
+    *length = sizeof(bos_descriptor);
+    return bos_descriptor;
   case USB_DESC_STRING:
     switch (index) {
     case 0U:
@@ -475,6 +515,9 @@ static const uint8_t *get_descriptor(uint8_t type, uint8_t index,
     case 3U:
       *length = make_serial_descriptor();
       return string_descriptor;
+    case 4U:
+      *length = make_string_descriptor("CMSIS-DAP v2");
+      return string_descriptor;
     default:
       break;
     }
@@ -487,21 +530,21 @@ static const uint8_t *get_descriptor(uint8_t type, uint8_t index,
   return 0;
 }
 
-static void hid_endpoint_disable(void) {
-  endpoint_set_tx_status(USB_ENDPOINT_HID, USB_EP_DISABLED);
-  endpoint_set_rx_status(USB_ENDPOINT_HID, USB_EP_DISABLED);
-  hid_rings_reset();
+static void dap_endpoint_disable(void) {
+  endpoint_set_tx_status(USB_ENDPOINT_DAP, USB_EP_DISABLED);
+  endpoint_set_rx_status(USB_ENDPOINT_DAP, USB_EP_DISABLED);
+  dap_rings_reset();
 }
 
-static void hid_endpoint_configure(void) {
-  endpoint_prepare(USB_ENDPOINT_HID, USB_EP_TYPE_INTERRUPT);
-  btable_set_tx_address(USB_ENDPOINT_HID, PMA_EP1_TX);
-  btable_set_tx_count(USB_ENDPOINT_HID, 0U);
-  btable_set_rx_address(USB_ENDPOINT_HID, PMA_EP1_RX);
-  btable_set_rx_capacity(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
-  hid_rings_reset();
-  endpoint_set_tx_status(USB_ENDPOINT_HID, USB_EP_NAK_TX);
-  endpoint_set_rx_status(USB_ENDPOINT_HID, USB_EP_VALID_RX);
+static void dap_endpoint_configure(void) {
+  endpoint_prepare(USB_ENDPOINT_DAP, USB_EP_TYPE_BULK);
+  btable_set_tx_address(USB_ENDPOINT_DAP, PMA_EP1_TX);
+  btable_set_tx_count(USB_ENDPOINT_DAP, 0U);
+  btable_set_rx_address(USB_ENDPOINT_DAP, PMA_EP1_RX);
+  btable_set_rx_capacity(USB_ENDPOINT_DAP, USB_DAP_PACKET_SIZE);
+  dap_rings_reset();
+  endpoint_set_tx_status(USB_ENDPOINT_DAP, USB_EP_NAK_TX);
+  endpoint_set_rx_status(USB_ENDPOINT_DAP, USB_EP_VALID_RX);
 }
 
 #if USB_CDC_ENABLED
@@ -726,7 +769,7 @@ static uint8_t endpoint_exists(uint8_t number, uint8_t is_in) {
     return 0U;
   }
   switch (number) {
-  case USB_ENDPOINT_HID:
+  case USB_ENDPOINT_DAP:
     return 1U;
 #if USB_CDC_ENABLED
   case USB_ENDPOINT_CDC_INT:
@@ -746,10 +789,10 @@ static void endpoint_halt_clear(uint8_t number, uint8_t is_in) {
 
   if (is_in != 0U) {
     endpoint_reset_tx_toggle(number);
-    if (number == USB_ENDPOINT_HID) {
-      hid_tx_head = 0U;
-      hid_tx_tail = 0U;
-      hid_tx_busy = 0U;
+    if (number == USB_ENDPOINT_DAP) {
+      dap_tx_head = 0U;
+      dap_tx_tail = 0U;
+      dap_tx_busy = 0U;
     }
 #if USB_CDC_ENABLED
     if (number == USB_ENDPOINT_CDC_IN) {
@@ -760,8 +803,8 @@ static void endpoint_halt_clear(uint8_t number, uint8_t is_in) {
     endpoint_set_tx_status(number, USB_EP_NAK_TX);
   } else {
     endpoint_reset_rx_toggle(number);
-    if (number == USB_ENDPOINT_HID) {
-      pending = hid_rx_nak;
+    if (number == USB_ENDPOINT_DAP) {
+      pending = dap_rx_nak;
     }
 #if USB_CDC_ENABLED
     if (number == USB_ENDPOINT_CDC_OUT) {
@@ -778,9 +821,7 @@ static void usb_bus_reset(void) {
   pending_address = 0xFFU;
   usb_configuration = 0U;
   usb_generation++;
-  hid_idle_rate = 0U;
-  hid_protocol = 1U;
-  hid_rings_reset();
+  dap_rings_reset();
   ep0_tx_more = 0U;
   ep0_out_request = 0U;
 
@@ -788,11 +829,11 @@ static void usb_bus_reset(void) {
   btable_set_tx_address(USB_ENDPOINT_CONTROL, PMA_EP0_TX);
   btable_set_tx_count(USB_ENDPOINT_CONTROL, 0U);
   btable_set_rx_address(USB_ENDPOINT_CONTROL, PMA_EP0_RX);
-  btable_set_rx_capacity(USB_ENDPOINT_CONTROL, USB_HID_PACKET_SIZE);
+  btable_set_rx_capacity(USB_ENDPOINT_CONTROL, USB_EP0_PACKET_SIZE);
   endpoint_set_tx_status(USB_ENDPOINT_CONTROL, USB_EP_NAK_TX);
   endpoint_set_rx_status(USB_ENDPOINT_CONTROL, USB_EP_VALID_RX);
 
-  hid_endpoint_disable();
+  dap_endpoint_disable();
   cdc_bus_reset();
   USB_DADDR = USB_DADDR_EF;
 }
@@ -863,10 +904,10 @@ static void handle_standard_setup(const uint8_t setup[8]) {
       usb_generation++;
       usb_configuration = (uint8_t)value;
       if (usb_configuration != 0U) {
-        hid_endpoint_configure();
+        dap_endpoint_configure();
         cdc_endpoints_configure();
       } else {
-        hid_endpoint_disable();
+        dap_endpoint_disable();
         cdc_endpoints_disable();
       }
       endpoint0_send(0, 0U);
@@ -943,36 +984,17 @@ static void handle_standard_setup(const uint8_t setup[8]) {
   }
 }
 
-static void handle_hid_setup(const uint8_t setup[8]) {
+static void handle_vendor_setup(const uint8_t setup[8]) {
   uint8_t request = setup[1];
-  uint16_t value = (uint16_t)setup[2] | ((uint16_t)setup[3] << 8);
+  uint16_t index = (uint16_t)setup[4] | ((uint16_t)setup[5] << 8);
   uint16_t requested = (uint16_t)setup[6] | ((uint16_t)setup[7] << 8);
-  static const uint8_t empty_report[USB_HID_PACKET_SIZE] = {0U};
-  uint8_t response;
 
-  switch (request) {
-  case HID_REQ_GET_REPORT:
-    endpoint0_send_limited(empty_report, sizeof(empty_report), requested);
-    break;
-  case HID_REQ_GET_IDLE:
-    response = hid_idle_rate;
-    endpoint0_send_limited(&response, 1U, requested);
-    break;
-  case HID_REQ_GET_PROTOCOL:
-    response = hid_protocol;
-    endpoint0_send_limited(&response, 1U, requested);
-    break;
-  case HID_REQ_SET_IDLE:
-    hid_idle_rate = (uint8_t)(value >> 8);
-    endpoint0_send(0, 0U);
-    break;
-  case HID_REQ_SET_PROTOCOL:
-    hid_protocol = (uint8_t)value;
-    endpoint0_send(0, 0U);
-    break;
-  default:
+  if (((setup[0] & 0x80U) != 0U) && (request == MSOS20_VENDOR_CODE) &&
+      (index == MSOS20_DESC_INDEX)) {
+    endpoint0_send_limited(msos20_descriptor_set, sizeof(msos20_descriptor_set),
+                           requested);
+  } else {
     endpoint0_stall();
-    break;
   }
 }
 
@@ -1065,6 +1087,7 @@ static void cdc_ep0_out_complete(uint16_t count) {
 
 static void handle_endpoint0_rx(uint8_t is_setup) {
   uint8_t setup[8];
+  uint8_t req_type;
   uint16_t count;
 
   if (is_setup != 0U) {
@@ -1075,17 +1098,19 @@ static void handle_endpoint0_rx(uint8_t is_setup) {
     endpoint_set_tx_status(USB_ENDPOINT_CONTROL, USB_EP_NAK_TX);
     endpoint_set_rx_status(USB_ENDPOINT_CONTROL, USB_EP_VALID_RX);
 
-    if ((setup[0] & USB_REQUEST_TYPE_MASK) == USB_REQUEST_TYPE_CLASS) {
-      /* Class requests are addressed to an interface: 0 = HID, 1 = CDC. */
-      if (setup[4] == 0U) {
-        handle_hid_setup(setup);
-      } else if (setup[4] == 1U) {
+    req_type = setup[0] & USB_REQUEST_TYPE_MASK;
+    if (req_type == USB_REQUEST_TYPE_CLASS) {
+      if (setup[4] == 1U) {
         handle_cdc_setup(setup);
       } else {
         endpoint0_stall();
       }
-    } else {
+    } else if (req_type == USB_REQUEST_TYPE_VENDOR) {
+      handle_vendor_setup(setup);
+    } else if (req_type == USB_REQUEST_TYPE_STANDARD) {
       handle_standard_setup(setup);
+    } else {
+      endpoint0_stall();
     }
   } else {
     count = btable_get_rx_count(USB_ENDPOINT_CONTROL);
@@ -1111,51 +1136,63 @@ static void handle_endpoint0_tx(void) {
   endpoint_set_rx_status(USB_ENDPOINT_CONTROL, USB_EP_VALID_RX);
 }
 
-static void handle_hid_rx(void) {
-  uint16_t count = btable_get_rx_count(USB_ENDPOINT_HID);
+static void handle_dap_rx(void) {
+  uint16_t count = btable_get_rx_count(USB_ENDPOINT_DAP);
   uint8_t *slot;
 
-  if ((usb_configuration == 0U) ||
-      ((uint8_t)(hid_rx_head - hid_rx_tail) >= HID_RING_SIZE)) {
-    hid_rx_nak = 1U;
+  if (count == 0U) {
+    if (usb_configuration != 0U) {
+      btable_set_rx_capacity(USB_ENDPOINT_DAP, USB_DAP_PACKET_SIZE);
+      endpoint_set_rx_status(USB_ENDPOINT_DAP, USB_EP_VALID_RX);
+    }
     return;
   }
 
-  slot = hid_rx_ring[hid_rx_head & HID_RING_MASK];
-  if (count > USB_HID_PACKET_SIZE) {
-    count = USB_HID_PACKET_SIZE;
+  if ((usb_configuration == 0U) ||
+      ((uint8_t)(dap_rx_head - dap_rx_tail) >= DAP_RING_SIZE)) {
+    dap_rx_nak = 1U;
+    return;
+  }
+
+  slot = dap_rx_ring[dap_rx_head & DAP_RING_MASK];
+  if (count > USB_DAP_PACKET_SIZE) {
+    count = USB_DAP_PACKET_SIZE;
   }
   pma_read(PMA_EP1_RX, slot, count);
-  if (count < USB_HID_PACKET_SIZE) {
-    memset(slot + count, 0, USB_HID_PACKET_SIZE - count);
+  if (count < USB_DAP_PACKET_SIZE) {
+    memset(slot + count, 0, USB_DAP_PACKET_SIZE - count);
   }
 
-  if ((count != 0U) && (slot[0] == ID_DAP_TransferAbort)) {
+  if (slot[0] == ID_DAP_TransferAbort) {
     DAP_TransferAbort = 1U;
-    btable_set_rx_capacity(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
-    endpoint_set_rx_status(USB_ENDPOINT_HID, USB_EP_VALID_RX);
+    btable_set_rx_capacity(USB_ENDPOINT_DAP, USB_DAP_PACKET_SIZE);
+    endpoint_set_rx_status(USB_ENDPOINT_DAP, USB_EP_VALID_RX);
     return;
   }
 
-  hid_rx_head = (uint8_t)(hid_rx_head + 1U);
-  if ((uint8_t)(hid_rx_head - hid_rx_tail) < HID_RING_SIZE) {
-    btable_set_rx_capacity(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
-    endpoint_set_rx_status(USB_ENDPOINT_HID, USB_EP_VALID_RX);
+  dap_rx_head = (uint8_t)(dap_rx_head + 1U);
+  if ((uint8_t)(dap_rx_head - dap_rx_tail) < DAP_RING_SIZE) {
+    btable_set_rx_capacity(USB_ENDPOINT_DAP, USB_DAP_PACKET_SIZE);
+    endpoint_set_rx_status(USB_ENDPOINT_DAP, USB_EP_VALID_RX);
   } else {
-    hid_rx_nak = 1U;
+    dap_rx_nak = 1U;
   }
 }
 
-static void handle_hid_tx(void) {
-  if ((usb_configuration != 0U) && (hid_tx_head != hid_tx_tail)) {
-    pma_write(PMA_EP1_TX, hid_tx_ring[hid_tx_tail & HID_RING_MASK],
-              USB_HID_PACKET_SIZE);
-    hid_tx_tail = (uint8_t)(hid_tx_tail + 1U);
-    btable_set_tx_count(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
-    endpoint_set_tx_status(USB_ENDPOINT_HID, USB_EP_VALID_TX);
+static void handle_dap_tx(void) {
+  uint8_t index;
+  uint16_t length;
+
+  if ((usb_configuration != 0U) && (dap_tx_head != dap_tx_tail)) {
+    index = dap_tx_tail & DAP_RING_MASK;
+    length = dap_tx_len[index];
+    pma_write(PMA_EP1_TX, dap_tx_ring[index], length);
+    dap_tx_tail = (uint8_t)(dap_tx_tail + 1U);
+    btable_set_tx_count(USB_ENDPOINT_DAP, length);
+    endpoint_set_tx_status(USB_ENDPOINT_DAP, USB_EP_VALID_TX);
   } else {
-    hid_tx_busy = 0U;
-    endpoint_set_tx_status(USB_ENDPOINT_HID, USB_EP_NAK_TX);
+    dap_tx_busy = 0U;
+    endpoint_set_tx_status(USB_ENDPOINT_DAP, USB_EP_NAK_TX);
   }
 }
 
@@ -1187,8 +1224,8 @@ void USB_LP_CAN1_RX0_IRQHandler(void) {
         if (is_setup != 0U) {
           continue;
         }
-      } else if (endpoint == USB_ENDPOINT_HID) {
-        handle_hid_rx();
+      } else if (endpoint == USB_ENDPOINT_DAP) {
+        handle_dap_rx();
       } else if (endpoint == USB_ENDPOINT_CDC_OUT) {
         cdc_handle_out();
       }
@@ -1199,8 +1236,8 @@ void USB_LP_CAN1_RX0_IRQHandler(void) {
       endpoint_clear_ctr_tx(endpoint);
       if (endpoint == USB_ENDPOINT_CONTROL) {
         handle_endpoint0_tx();
-      } else if (endpoint == USB_ENDPOINT_HID) {
-        handle_hid_tx();
+      } else if (endpoint == USB_ENDPOINT_DAP) {
+        handle_dap_tx();
       } else if (endpoint == USB_ENDPOINT_CDC_IN) {
         cdc_handle_in();
       }
@@ -1244,19 +1281,19 @@ void usb_device_init(void) {
   NVIC_ISER0 = 1UL << 20;
 }
 
-uint8_t usb_hid_read(uint8_t packet[USB_HID_PACKET_SIZE],
+uint8_t usb_dap_read(uint8_t packet[USB_DAP_PACKET_SIZE],
                      uint32_t *generation) {
   uint32_t gen;
   uint8_t tail;
   uint32_t primask;
 
   gen = usb_generation;
-  tail = hid_rx_tail;
-  if (hid_rx_head == tail) {
+  tail = dap_rx_tail;
+  if (dap_rx_head == tail) {
     return 0U;
   }
 
-  memcpy(packet, hid_rx_ring[tail & HID_RING_MASK], USB_HID_PACKET_SIZE);
+  memcpy(packet, dap_rx_ring[tail & DAP_RING_MASK], USB_DAP_PACKET_SIZE);
 
   primask = platform_irq_save();
   if (gen != usb_generation) {
@@ -1265,56 +1302,61 @@ uint8_t usb_hid_read(uint8_t packet[USB_HID_PACKET_SIZE],
     return 0U;
   }
 
-  hid_rx_tail = (uint8_t)(tail + 1U);
+  dap_rx_tail = (uint8_t)(tail + 1U);
   *generation = gen;
   DAP_TransferAbort = 0U;
 
-  if ((hid_rx_nak != 0U) && (usb_configuration != 0U)) {
-    hid_rx_nak = 0U;
-    btable_set_rx_capacity(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
-    endpoint_set_rx_status(USB_ENDPOINT_HID, USB_EP_VALID_RX);
+  if ((dap_rx_nak != 0U) && (usb_configuration != 0U)) {
+    dap_rx_nak = 0U;
+    btable_set_rx_capacity(USB_ENDPOINT_DAP, USB_DAP_PACKET_SIZE);
+    endpoint_set_rx_status(USB_ENDPOINT_DAP, USB_EP_VALID_RX);
   }
 
   platform_irq_restore(primask);
   return 1U;
 }
 
-uint8_t usb_hid_write(const uint8_t packet[USB_HID_PACKET_SIZE],
+uint8_t usb_dap_write(const uint8_t *packet, uint16_t length,
                       uint32_t generation) {
   uint8_t head;
   uint32_t primask;
 
-  if (hid_tx_busy != 0U) {
-    head = hid_tx_head;
-    if ((uint8_t)(head - hid_tx_tail) >= HID_RING_SIZE) {
-      return USB_HID_WRITE_BUSY;
+  if (length > USB_DAP_PACKET_SIZE) {
+    length = USB_DAP_PACKET_SIZE;
+  }
+
+  if (dap_tx_busy != 0U) {
+    head = dap_tx_head;
+    if ((uint8_t)(head - dap_tx_tail) >= DAP_RING_SIZE) {
+      return USB_DAP_WRITE_BUSY;
     }
-    memcpy(hid_tx_ring[head & HID_RING_MASK], packet, USB_HID_PACKET_SIZE);
+    memcpy(dap_tx_ring[head & DAP_RING_MASK], packet, length);
+    dap_tx_len[head & DAP_RING_MASK] = length;
   }
 
   primask = platform_irq_save();
   if (generation != usb_generation) {
     platform_irq_restore(primask);
-    return USB_HID_WRITE_STALE;
+    return USB_DAP_WRITE_STALE;
   }
   if (usb_configuration == 0U) {
     platform_irq_restore(primask);
-    return USB_HID_WRITE_BUSY;
+    return USB_DAP_WRITE_BUSY;
   }
 
-  if (hid_tx_busy == 0U) {
-    hid_tx_busy = 1U;
-    pma_write(PMA_EP1_TX, packet, USB_HID_PACKET_SIZE);
-    btable_set_tx_count(USB_ENDPOINT_HID, USB_HID_PACKET_SIZE);
-    endpoint_set_tx_status(USB_ENDPOINT_HID, USB_EP_VALID_TX);
+  if (dap_tx_busy == 0U) {
+    dap_tx_busy = 1U;
+    pma_write(PMA_EP1_TX, packet, length);
+    btable_set_tx_count(USB_ENDPOINT_DAP, length);
+    endpoint_set_tx_status(USB_ENDPOINT_DAP, USB_EP_VALID_TX);
   } else {
-    if ((uint8_t)(hid_tx_head - hid_tx_tail) >= HID_RING_SIZE) {
+    if ((uint8_t)(dap_tx_head - dap_tx_tail) >= DAP_RING_SIZE) {
       platform_irq_restore(primask);
-      return USB_HID_WRITE_BUSY;
+      return USB_DAP_WRITE_BUSY;
     }
-    hid_tx_head = (uint8_t)(hid_tx_head + 1U);
+    dap_tx_head = (uint8_t)(dap_tx_head + 1U);
   }
 
   platform_irq_restore(primask);
-  return USB_HID_WRITE_OK;
+  return USB_DAP_WRITE_OK;
 }

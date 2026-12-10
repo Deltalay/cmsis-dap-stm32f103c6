@@ -32,7 +32,6 @@
 #include "uart.h"
 #include <stdint.h>
 
-
 void Delayms(uint32_t delay);
 
 #ifdef _RTE_
@@ -210,7 +209,7 @@ static inline void PORT_JTAG_SETUP(void) {
 
   // PA2 (TMS) and PA4 (TCK): push-pull 50 MHz; PA6 (nRESET): open-drain 50 MHz.
   GPIOA_CRL &= ~((0xFUL << (2 * 4)) | (0xFUL << (4 * 4)) | (0xFUL << (6 * 4)));
-  GPIOA_CRL |= ((0x3UL << (2 * 4)) | (0x3UL << (4 * 4)) | (0x7UL << (6 * 4)));
+  GPIOA_CRL |= ((0x3UL << (2 * 4)) | (0x3UL << (4 * 4)) | (0x8UL << (6 * 4)));
 
   // PA9 (TDI): push-pull 50 MHz output; PA10 (TDO): input with pull-up.
   GPIOA_CRH &= ~((0xFUL << ((9 - 8) * 4)) | (0xFUL << ((10 - 8) * 4)));
@@ -239,7 +238,7 @@ static inline void PORT_SWD_SETUP(void) {
 
   // 4. PA6 (nRESET): Output Open-Drain 50MHz (CNF=01, MODE=11 -> 0x7)
   GPIOA_CRL &= ~(0xFUL << (6 * 4));
-  GPIOA_CRL |= (0x7UL << (6 * 4));
+  GPIOA_CRL |= (0x8UL << (6 * 4));
 }
 
 /** Disable JTAG/SWD I/O Pins (Set all to Floating Input / High-Z). */
@@ -275,17 +274,13 @@ __STATIC_FORCEINLINE void PIN_SWDIO_TMS_CLR(void) { GPIOA_BRR = (1UL << 2); }
 __STATIC_FORCEINLINE uint32_t PIN_SWDIO_IN(void) { return GPIOA_IDR_BIT2_BB; }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT(uint32_t bit) {
-  if (bit & 1U) {
-    GPIOA_BSRR = (1UL << 2);
-  } else {
-    GPIOA_BRR = (1UL << 2);
-  }
+  /* bit=1 -> 1<<2 (SET PA2), bit=0 -> 1<<18 (RESET PA2) */
+  GPIOA_BSRR = (1UL << 18) >> ((bit & 1U) << 4);
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_ENABLE(void) {
-  // PA2 -> Output Push-Pull 50MHz (0x3)
-  GPIOA_CRL &= ~(0xFUL << (2 * 4));
-  GPIOA_CRL |= (0x3UL << (2 * 4));
+  /* PA2 -> Output Push-Pull 50MHz (0x3) in a single RMW */
+  GPIOA_CRL = (GPIOA_CRL & ~(0xFUL << (2 * 4))) | (0x3UL << (2 * 4));
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE(void) {
@@ -320,9 +315,12 @@ __STATIC_FORCEINLINE uint32_t PIN_nRESET_IN(void) { return GPIOA_IDR_BIT6_BB; }
 
 __STATIC_FORCEINLINE void PIN_nRESET_OUT(uint32_t bit) {
   if (bit & 1U) {
-    GPIOA_BSRR = (1UL << 6); // Released (Target runs)
+    GPIOA_CRL = (GPIOA_CRL & ~(0xFUL << (6 * 4))) | (0x8UL << (6 * 4));
+    GPIOA_BSRR = (1UL << 6);
   } else {
     GPIOA_BRR = (1UL << 6); // Asserted Low (Target held in reset)
+    GPIOA_CRL = (GPIOA_CRL & ~(0xFUL << (6 * 4))) |
+                (0x3UL << (6 * 4)); // Asserted Low (Target held in reset)
   }
 }
 
