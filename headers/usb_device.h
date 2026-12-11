@@ -16,5 +16,6 @@ void usb_cdc_poll(void);
 uint8_t usb_dap_read(uint8_t packet[USB_DAP_PACKET_SIZE], uint32_t *generation);
 uint8_t usb_dap_write(const uint8_t *packet, uint16_t length,
                       uint32_t generation);
-
+uint8_t usb_has_pending_work(void);
+uint8_t usb_dap_tx_full(void);
 #endif

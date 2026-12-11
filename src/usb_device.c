@@ -62,6 +62,7 @@
 #define USB_CNTR_CTRM 0x8000U
 
 #define USB_ISTR_EP_ID 0x000FU
+#define USB_ISTR_DIR 0x0010U
 #define USB_ISTR_RESET 0x0400U
 #define USB_ISTR_SUSP 0x0800U
 #define USB_ISTR_WKUP 0x1000U
@@ -70,18 +71,11 @@
 #define USB_DADDR_EF 0x0080U
 
 #define USB_ENDPOINT_CONTROL 0U
-#define USB_ENDPOINT_DAP 1U
+#define USB_ENDPOINT_DAP_OUT 1U /* CMSIS-DAP v2 bulk OUT (double-buffered) */
 #define USB_ENDPOINT_CDC_INT 2U
 #define USB_ENDPOINT_CDC_OUT 3U
 #define USB_ENDPOINT_CDC_IN 4U
-
-#define PMA_EP0_TX 0x0040U
-#define PMA_EP0_RX 0x0080U
-#define PMA_EP1_TX 0x00C0U /* CMSIS-DAP v2 bulk IN  (64 bytes) */
-#define PMA_EP1_RX 0x0100U /* CMSIS-DAP v2 bulk OUT (64 bytes) */
-#define PMA_EP2_TX 0x0140U /* CDC notification (8 bytes)       */
-#define PMA_EP3_RX 0x0150U /* CDC bulk OUT (64 bytes)          */
-#define PMA_EP4_TX 0x0190U /* CDC bulk IN  (64 bytes)          */
+#define USB_ENDPOINT_DAP_IN 5U  /* CMSIS-DAP v2 bulk IN  (double-buffered) */
 
 /* CDC ACM virtual COM port bridged to USART1 (needs DAP_UART and
  * DAP_UART_USB_COM_PORT). With it disabled this is a CMSIS-DAP v2 Bulk-only
@@ -95,6 +89,7 @@
 #define USB_DEVICE_PROTOCOL 0x01U /* Interface Association */
 #define USB_DEVICE_BCD_HI 0x02U
 #define MSOS20_DESC_SET_TOTAL_LEN 178U
+#define USB_EP0_PACKET_SIZE 32U
 #else
 #define USB_CDC_ENABLED 0
 #define USB_INTERFACE_COUNT 1U
@@ -104,11 +99,29 @@
 #define USB_DEVICE_PROTOCOL 0x00U
 #define USB_DEVICE_BCD_HI 0x01U
 #define MSOS20_DESC_SET_TOTAL_LEN 162U
+#define USB_EP0_PACKET_SIZE 64U
 #endif
 
-#define USB_EP0_PACKET_SIZE 64U
 #define CDC_BULK_PACKET_SIZE 64U
 #define CDC_NOTIFY_PACKET_SIZE 8U
+
+/* PMA layout (512 bytes total, BTABLE uses 6 * 8 = 48 bytes at 0x0000..0x002F) */
+#define PMA_EP0_TX 0x0030U
+#define PMA_EP0_RX (PMA_EP0_TX + USB_EP0_PACKET_SIZE)
+#define PMA_EP1_RX0 (PMA_EP0_RX + USB_EP0_PACKET_SIZE)
+#define PMA_EP1_RX1 (PMA_EP1_RX0 + USB_DAP_PACKET_SIZE)
+#define PMA_EP5_TX0 (PMA_EP1_RX1 + USB_DAP_PACKET_SIZE)
+#define PMA_EP5_TX1 (PMA_EP5_TX0 + USB_DAP_PACKET_SIZE)
+#if USB_CDC_ENABLED
+#define PMA_EP2_TX (PMA_EP5_TX1 + USB_DAP_PACKET_SIZE)
+#define PMA_EP3_RX (PMA_EP2_TX + CDC_NOTIFY_PACKET_SIZE)
+#define PMA_EP4_TX (PMA_EP3_RX + CDC_BULK_PACKET_SIZE)
+#define PMA_END (PMA_EP4_TX + CDC_BULK_PACKET_SIZE)
+#else
+#define PMA_END (PMA_EP5_TX1 + USB_DAP_PACKET_SIZE)
+#endif
+
+_Static_assert(PMA_END <= 0x0200U, "USB PMA layout exceeds 512-byte hardware SRAM");
 
 #define DAP_RING_SIZE DAP_PACKET_COUNT
 #define DAP_RING_MASK (DAP_RING_SIZE - 1U)
@@ -188,10 +201,10 @@ static const uint8_t configuration_descriptor[] = {
 
     /* Interface 0: Vendor Specific (CMSIS-DAP v2 Bulk), iInterface = 4 */
     9U, 0x04U, 0U, 0U, 2U, 0xFFU, 0x00U, 0x00U, 4U,
-    /* EP1 OUT bulk */
+    /* EP1 OUT bulk (double-buffered) */
     7U, 0x05U, 0x01U, 0x02U, USB_DAP_PACKET_SIZE, 0U, 0U,
-    /* EP1 IN bulk */
-    7U, 0x05U, 0x81U, 0x02U, USB_DAP_PACKET_SIZE, 0U, 0U
+    /* EP5 IN bulk (double-buffered) */
+    7U, 0x05U, 0x85U, 0x02U, USB_DAP_PACKET_SIZE, 0U, 0U
 #if USB_CDC_ENABLED
     ,
     /* Interface Association: interfaces 1-2 form one CDC function */
@@ -290,23 +303,26 @@ static const uint8_t language_descriptor[] = {4U, USB_DESC_STRING, 0x09U,
 static uint8_t string_descriptor[64];
 
 static uint8_t dap_rx_ring[DAP_RING_SIZE][USB_DAP_PACKET_SIZE]
-    __attribute__((aligned(2)));
+    __attribute__((aligned(4)));
+static uint8_t dap_rx_len[DAP_RING_SIZE];
 static volatile uint8_t dap_rx_head;
 static volatile uint8_t dap_rx_tail;
 static volatile uint8_t dap_rx_nak;
 
 static uint8_t dap_tx_ring[DAP_RING_SIZE][USB_DAP_PACKET_SIZE]
-    __attribute__((aligned(2)));
+    __attribute__((aligned(4)));
 static uint16_t dap_tx_len[DAP_RING_SIZE];
 static volatile uint8_t dap_tx_head;
 static volatile uint8_t dap_tx_tail;
-static volatile uint8_t dap_tx_busy;
+/* 0 = idle, 1 = 1 buffer active in HW, 2 = 1 active in HW + 1 preloaded in PMA */
+static volatile uint8_t dap_tx_inflight;
+static volatile uint8_t dap_tx_sw_buf;
 
 static volatile uint8_t usb_configuration;
 static volatile uint8_t pending_address;
 static volatile uint32_t usb_generation;
 
-/* Control IN data stage that spans several 64-byte packets. */
+/* Control IN data stage that spans several EP0 packets. */
 static const uint8_t *ep0_tx_data;
 static uint16_t ep0_tx_remaining;
 static uint8_t ep0_tx_zlp;
@@ -320,44 +336,64 @@ static void dap_rings_reset(void) {
   dap_rx_nak = 0U;
   dap_tx_head = 0U;
   dap_tx_tail = 0U;
-  dap_tx_busy = 0U;
+  dap_tx_inflight = 0U;
+  dap_tx_sw_buf = 0U;
 }
 
-static void pma_write16(uint16_t offset, uint16_t value) {
-  REG16(USB_PMA_BASE + ((uint32_t)offset * 2U)) = value;
+static inline void pma_write16(uint16_t offset, uint16_t value) {
+  REG16(USB_PMA_BASE + ((uint32_t)offset << 1)) = value;
 }
 
-static uint16_t pma_read16(uint16_t offset) {
-  return REG16(USB_PMA_BASE + ((uint32_t)offset * 2U));
+static inline uint16_t pma_read16(uint16_t offset) {
+  return REG16(USB_PMA_BASE + ((uint32_t)offset << 1));
 }
 
 static void pma_write(uint16_t offset, const uint8_t *source, uint16_t length) {
-  uint16_t value;
+  volatile uint16_t *pma =
+      (volatile uint16_t *)(USB_PMA_BASE + ((uint32_t)offset << 1));
 
-  while (length != 0U) {
-    value = *source++;
-    length--;
-    if (length != 0U) {
-      value |= (uint16_t)(*source++) << 8;
-      length--;
-    }
-    pma_write16(offset, value);
-    offset += 2U;
+  while (length >= 4U) {
+    uint32_t word;
+    memcpy(&word, source, sizeof(word));
+    pma[0] = (uint16_t)word;
+    pma[2] = (uint16_t)(word >> 16);
+    pma += 4;
+    source += 4;
+    length = (uint16_t)(length - 4U);
+  }
+  if (length >= 2U) {
+    uint16_t half;
+    memcpy(&half, source, sizeof(half));
+    pma[0] = half;
+    pma += 2;
+    source += 2;
+    length = (uint16_t)(length - 2U);
+  }
+  if (length != 0U) {
+    pma[0] = *source;
   }
 }
 
 static void pma_read(uint16_t offset, uint8_t *destination, uint16_t length) {
-  uint16_t value;
+  const volatile uint16_t *pma =
+      (const volatile uint16_t *)(USB_PMA_BASE + ((uint32_t)offset << 1));
 
-  while (length != 0U) {
-    value = pma_read16(offset);
-    *destination++ = (uint8_t)value;
-    length--;
-    if (length != 0U) {
-      *destination++ = (uint8_t)(value >> 8);
-      length--;
-    }
-    offset += 2U;
+  while (length >= 4U) {
+    uint32_t word = (uint32_t)pma[0] | ((uint32_t)pma[2] << 16);
+    memcpy(destination, &word, sizeof(word));
+    pma += 4;
+    destination += 4;
+    length = (uint16_t)(length - 4U);
+  }
+  if (length >= 2U) {
+    uint16_t half = pma[0];
+    memcpy(destination, &half, sizeof(half));
+    pma += 2;
+    destination += 2;
+    length = (uint16_t)(length - 2U);
+  }
+  if (length != 0U) {
+    *destination = (uint8_t)pma[0];
   }
 }
 
@@ -368,23 +404,27 @@ static uint16_t encode_rx_capacity(uint16_t length) {
   return (uint16_t)(((length + 1U) / 2U) << 10);
 }
 
-static void btable_set_tx_address(uint8_t endpoint, uint16_t address) {
+static inline void btable_set_tx_address(uint8_t endpoint, uint16_t address) {
   pma_write16(BTABLE_TX_ADDR(endpoint), address);
 }
 
-static void btable_set_tx_count(uint8_t endpoint, uint16_t count) {
+static inline void btable_set_tx_count(uint8_t endpoint, uint16_t count) {
   pma_write16(BTABLE_TX_COUNT(endpoint), count);
 }
 
-static void btable_set_rx_address(uint8_t endpoint, uint16_t address) {
+static inline void btable_set_rx_address(uint8_t endpoint, uint16_t address) {
   pma_write16(BTABLE_RX_ADDR(endpoint), address);
 }
 
-static void btable_set_rx_capacity(uint8_t endpoint, uint16_t capacity) {
+static inline void btable_set_rx_count_raw(uint8_t endpoint, uint16_t count) {
+  pma_write16(BTABLE_RX_COUNT(endpoint), count);
+}
+
+static inline void btable_set_rx_capacity(uint8_t endpoint, uint16_t capacity) {
   pma_write16(BTABLE_RX_COUNT(endpoint), encode_rx_capacity(capacity));
 }
 
-static uint16_t btable_get_rx_count(uint8_t endpoint) {
+static inline uint16_t btable_get_rx_count(uint8_t endpoint) {
   return pma_read16(BTABLE_RX_COUNT(endpoint)) & 0x03FFU;
 }
 
@@ -423,6 +463,19 @@ static void endpoint_reset_data_toggles(uint8_t endpoint) {
       (current & USB_EPREG_MASK) | toggles | USB_EP_CTR_RX | USB_EP_CTR_TX;
 }
 
+static inline void endpoint_toggle_dtog_rx(uint8_t endpoint) {
+  uint16_t current = USB_EP(endpoint);
+  USB_EP(endpoint) = (current & USB_EPREG_MASK) | USB_EP_DTOG_RX |
+                     USB_EP_CTR_RX | USB_EP_CTR_TX;
+}
+
+static inline void endpoint_toggle_dtog_tx(uint8_t endpoint) {
+  uint16_t current = USB_EP(endpoint);
+  USB_EP(endpoint) = (current & USB_EPREG_MASK) | USB_EP_DTOG_TX |
+                     USB_EP_CTR_RX | USB_EP_CTR_TX;
+}
+
+#if USB_CDC_ENABLED
 static void endpoint_reset_tx_toggle(uint8_t endpoint) {
   uint16_t current = USB_EP(endpoint);
   USB_EP(endpoint) = (current & USB_EPREG_MASK) | (current & USB_EP_DTOG_TX) |
@@ -434,6 +487,7 @@ static void endpoint_reset_rx_toggle(uint8_t endpoint) {
   USB_EP(endpoint) = (current & USB_EPREG_MASK) | (current & USB_EP_DTOG_RX) |
                      USB_EP_CTR_RX | USB_EP_CTR_TX;
 }
+#endif
 
 static void endpoint_prepare(uint8_t endpoint, uint16_t type) {
   endpoint_set_tx_status(endpoint, USB_EP_DISABLED);
@@ -531,20 +585,54 @@ static const uint8_t *get_descriptor(uint8_t type, uint8_t index,
 }
 
 static void dap_endpoint_disable(void) {
-  endpoint_set_tx_status(USB_ENDPOINT_DAP, USB_EP_DISABLED);
-  endpoint_set_rx_status(USB_ENDPOINT_DAP, USB_EP_DISABLED);
+  endpoint_set_tx_status(USB_ENDPOINT_DAP_OUT, USB_EP_DISABLED);
+  endpoint_set_rx_status(USB_ENDPOINT_DAP_OUT, USB_EP_DISABLED);
+  endpoint_set_tx_status(USB_ENDPOINT_DAP_IN, USB_EP_DISABLED);
+  endpoint_set_rx_status(USB_ENDPOINT_DAP_IN, USB_EP_DISABLED);
   dap_rings_reset();
 }
 
 static void dap_endpoint_configure(void) {
-  endpoint_prepare(USB_ENDPOINT_DAP, USB_EP_TYPE_BULK);
-  btable_set_tx_address(USB_ENDPOINT_DAP, PMA_EP1_TX);
-  btable_set_tx_count(USB_ENDPOINT_DAP, 0U);
-  btable_set_rx_address(USB_ENDPOINT_DAP, PMA_EP1_RX);
-  btable_set_rx_capacity(USB_ENDPOINT_DAP, USB_DAP_PACKET_SIZE);
+  uint16_t rx_cap = encode_rx_capacity(USB_DAP_PACKET_SIZE);
+
   dap_rings_reset();
-  endpoint_set_tx_status(USB_ENDPOINT_DAP, USB_EP_NAK_TX);
-  endpoint_set_rx_status(USB_ENDPOINT_DAP, USB_EP_VALID_RX);
+
+  /* EP1 OUT: double-buffered Bulk RX.
+   * Buffer 0 uses TX_ADDR/TX_COUNT; Buffer 1 uses RX_ADDR/RX_COUNT.
+   * Initialize DTOG_RX=0, SW_BUF(DTOG_TX)=1 so HW can receive into Buf 0. */
+  endpoint_prepare(USB_ENDPOINT_DAP_OUT, USB_EP_TYPE_BULK | USB_EP_KIND);
+  btable_set_tx_address(USB_ENDPOINT_DAP_OUT, PMA_EP1_RX0);
+  btable_set_tx_count(USB_ENDPOINT_DAP_OUT, rx_cap);
+  btable_set_rx_address(USB_ENDPOINT_DAP_OUT, PMA_EP1_RX1);
+  btable_set_rx_count_raw(USB_ENDPOINT_DAP_OUT, rx_cap);
+  endpoint_toggle_dtog_tx(USB_ENDPOINT_DAP_OUT);
+  endpoint_set_rx_status(USB_ENDPOINT_DAP_OUT, USB_EP_VALID_RX);
+
+  /* EP5 IN: double-buffered Bulk TX.
+   * Initialize DTOG_TX=0, SW_BUF(DTOG_RX)=0 with STAT_TX=VALID: HW NAKs
+   * automatically whenever DTOG_TX == SW_BUF until SW loads a buffer and
+   * toggles SW_BUF. */
+  endpoint_prepare(USB_ENDPOINT_DAP_IN, USB_EP_TYPE_BULK | USB_EP_KIND);
+  btable_set_tx_address(USB_ENDPOINT_DAP_IN, PMA_EP5_TX0);
+  btable_set_tx_count(USB_ENDPOINT_DAP_IN, 0U);
+  btable_set_rx_address(USB_ENDPOINT_DAP_IN, PMA_EP5_TX1);
+  btable_set_rx_count_raw(USB_ENDPOINT_DAP_IN, 0U);
+  endpoint_set_tx_status(USB_ENDPOINT_DAP_IN, USB_EP_VALID_TX);
+}
+
+static inline void dap_tx_load_pma(uint8_t buf_idx, const uint8_t *packet,
+                                   uint16_t length) {
+  if (buf_idx == 0U) {
+    if (length != 0U) {
+      pma_write(PMA_EP5_TX0, packet, length);
+    }
+    btable_set_tx_count(USB_ENDPOINT_DAP_IN, length);
+  } else {
+    if (length != 0U) {
+      pma_write(PMA_EP5_TX1, packet, length);
+    }
+    btable_set_rx_count_raw(USB_ENDPOINT_DAP_IN, length);
+  }
 }
 
 #if USB_CDC_ENABLED
@@ -557,7 +645,7 @@ typedef struct {
 } cdc_line_coding_t;
 
 static cdc_line_coding_t cdc_line_coding = {115200U, 0U, 0U, 8U};
-static uint8_t cdc_out_buffer[CDC_BULK_PACKET_SIZE];
+static uint8_t cdc_out_buffer[CDC_BULK_PACKET_SIZE] __attribute__((aligned(4)));
 static uint16_t cdc_out_length;
 static uint16_t cdc_out_offset;
 static volatile uint8_t cdc_out_pending;
@@ -628,8 +716,8 @@ static void cdc_handle_out(void) {
 }
 
 static void cdc_handle_in(void) {
+  /* Hardware already transitioned STAT_TX to NAK on CTR_TX. */
   cdc_in_busy = 0U;
-  endpoint_set_tx_status(USB_ENDPOINT_CDC_IN, USB_EP_NAK_TX);
 }
 
 static void cdc_out_release(void) {
@@ -637,7 +725,6 @@ static void cdc_out_release(void) {
 
   cdc_out_pending = 0U;
   if (usb_configuration != 0U) {
-    btable_set_rx_capacity(USB_ENDPOINT_CDC_OUT, CDC_BULK_PACKET_SIZE);
     endpoint_set_rx_status(USB_ENDPOINT_CDC_OUT, USB_EP_VALID_RX);
   }
   platform_irq_restore(primask);
@@ -668,7 +755,7 @@ static void cdc_apply_line_coding(const cdc_line_coding_t *coding) {
 /* Call from the main loop. Moves bytes between the CDC bulk endpoints and the
  * UART rings, and follows line coding / DTR changes made by the host. */
 void usb_cdc_poll(void) {
-  uint8_t buffer[CDC_BULK_PACKET_SIZE];
+  uint8_t buffer[CDC_BULK_PACKET_SIZE] __attribute__((aligned(4)));
   cdc_line_coding_t coding;
   uint16_t count;
   uint32_t primask;
@@ -721,11 +808,13 @@ void usb_cdc_poll(void) {
     /* A full 64-byte packet is not a complete transfer for the host; follow
      * it with a zero-length packet once the data runs out. */
     if ((count != 0U) || (cdc_in_zlp != 0U)) {
+      /* Copy into PMA before masking interrupts (only main loop writes EP4 TX
+       * while cdc_in_busy == 0). */
+      if (count != 0U) {
+        pma_write(PMA_EP4_TX, buffer, count);
+      }
       primask = platform_irq_save();
       if ((usb_configuration != 0U) && (cdc_in_busy == 0U)) {
-        if (count != 0U) {
-          pma_write(PMA_EP4_TX, buffer, count);
-        }
         btable_set_tx_count(USB_ENDPOINT_CDC_IN, count);
         cdc_in_zlp = (count == CDC_BULK_PACKET_SIZE) ? 1U : 0U;
         cdc_in_busy = 1U;
@@ -769,8 +858,10 @@ static uint8_t endpoint_exists(uint8_t number, uint8_t is_in) {
     return 0U;
   }
   switch (number) {
-  case USB_ENDPOINT_DAP:
-    return 1U;
+  case USB_ENDPOINT_DAP_OUT:
+    return (uint8_t)(is_in == 0U);
+  case USB_ENDPOINT_DAP_IN:
+    return is_in;
 #if USB_CDC_ENABLED
   case USB_ENDPOINT_CDC_INT:
   case USB_ENDPOINT_CDC_IN:
@@ -779,40 +870,45 @@ static uint8_t endpoint_exists(uint8_t number, uint8_t is_in) {
     return (uint8_t)(is_in == 0U);
 #endif
   default:
-    (void)is_in;
     return 0U;
   }
 }
 
 static void endpoint_halt_clear(uint8_t number, uint8_t is_in) {
-  uint8_t pending = 0U;
-
   if (is_in != 0U) {
-    endpoint_reset_tx_toggle(number);
-    if (number == USB_ENDPOINT_DAP) {
+    if (number == USB_ENDPOINT_DAP_IN) {
+      endpoint_reset_data_toggles(USB_ENDPOINT_DAP_IN);
       dap_tx_head = 0U;
       dap_tx_tail = 0U;
-      dap_tx_busy = 0U;
+      dap_tx_inflight = 0U;
+      dap_tx_sw_buf = 0U;
+      /* DTOG_TX == SW_BUF == 0 -> HW NAKs until SW loads data. */
+      endpoint_set_tx_status(USB_ENDPOINT_DAP_IN, USB_EP_VALID_TX);
+      return;
     }
 #if USB_CDC_ENABLED
+    endpoint_reset_tx_toggle(number);
     if (number == USB_ENDPOINT_CDC_IN) {
       cdc_in_busy = 0U;
       cdc_in_zlp = 0U;
     }
-#endif
     endpoint_set_tx_status(number, USB_EP_NAK_TX);
+#endif
   } else {
-    endpoint_reset_rx_toggle(number);
-    if (number == USB_ENDPOINT_DAP) {
-      pending = dap_rx_nak;
+    if (number == USB_ENDPOINT_DAP_OUT) {
+      endpoint_reset_data_toggles(USB_ENDPOINT_DAP_OUT);
+      if (dap_rx_nak == 0U) {
+        endpoint_toggle_dtog_tx(USB_ENDPOINT_DAP_OUT);
+      }
+      endpoint_set_rx_status(USB_ENDPOINT_DAP_OUT, USB_EP_VALID_RX);
+      return;
     }
 #if USB_CDC_ENABLED
-    if (number == USB_ENDPOINT_CDC_OUT) {
-      pending = cdc_out_pending;
-    }
-#endif
+    endpoint_reset_rx_toggle(number);
     endpoint_set_rx_status(number,
-                           (pending == 0U) ? USB_EP_VALID_RX : USB_EP_NAK_RX);
+                           (cdc_out_pending == 0U) ? USB_EP_VALID_RX
+                                                   : USB_EP_NAK_RX);
+#endif
   }
 }
 
@@ -851,7 +947,7 @@ static void endpoint0_send_next(void) {
   if (ep0_tx_remaining != 0U) {
     ep0_tx_more = 1U;
   } else if ((ep0_tx_zlp != 0U) && (chunk == USB_EP0_PACKET_SIZE)) {
-    ep0_tx_zlp = 0U; /* data was a multiple of 64: end with a ZLP */
+    ep0_tx_zlp = 0U; /* data was a multiple of EP0 packet size: end with ZLP */
     ep0_tx_more = 1U;
   } else {
     ep0_tx_more = 0U;
@@ -1136,63 +1232,96 @@ static void handle_endpoint0_tx(void) {
   endpoint_set_rx_status(USB_ENDPOINT_CONTROL, USB_EP_VALID_RX);
 }
 
-static void handle_dap_rx(void) {
-  uint16_t count = btable_get_rx_count(USB_ENDPOINT_DAP);
+static void handle_dap_rx(uint16_t endpoint_register) {
+  uint8_t buf_idx = ((endpoint_register & USB_EP_DTOG_TX) != 0U) ? 0U : 1U;
+  uint16_t pma_addr = (buf_idx == 0U) ? PMA_EP1_RX0 : PMA_EP1_RX1;
+  uint16_t count = (buf_idx == 0U)
+                       ? (pma_read16(BTABLE_TX_COUNT(USB_ENDPOINT_DAP_OUT)) &
+                          0x03FFU)
+                       : (pma_read16(BTABLE_RX_COUNT(USB_ENDPOINT_DAP_OUT)) &
+                          0x03FFU);
+  uint8_t used;
+  uint8_t slot_idx;
   uint8_t *slot;
+  uint8_t released_early = 0U;
 
-  if (count == 0U) {
-    if (usb_configuration != 0U) {
-      btable_set_rx_capacity(USB_ENDPOINT_DAP, USB_DAP_PACKET_SIZE);
-      endpoint_set_rx_status(USB_ENDPOINT_DAP, USB_EP_VALID_RX);
-    }
-    return;
-  }
-
-  if ((usb_configuration == 0U) ||
-      ((uint8_t)(dap_rx_head - dap_rx_tail) >= DAP_RING_SIZE)) {
+  if (usb_configuration == 0U) {
     dap_rx_nak = 1U;
     return;
   }
 
-  slot = dap_rx_ring[dap_rx_head & DAP_RING_MASK];
-  if (count > USB_DAP_PACKET_SIZE) {
-    count = USB_DAP_PACKET_SIZE;
-  }
-  pma_read(PMA_EP1_RX, slot, count);
-  if (count < USB_DAP_PACKET_SIZE) {
-    memset(slot + count, 0, USB_DAP_PACKET_SIZE - count);
-  }
-
-  if (slot[0] == ID_DAP_TransferAbort) {
-    DAP_TransferAbort = 1U;
-    btable_set_rx_capacity(USB_ENDPOINT_DAP, USB_DAP_PACKET_SIZE);
-    endpoint_set_rx_status(USB_ENDPOINT_DAP, USB_EP_VALID_RX);
+  if (count == 0U) {
+    endpoint_toggle_dtog_tx(USB_ENDPOINT_DAP_OUT);
     return;
   }
 
+  used = (uint8_t)(dap_rx_head - dap_rx_tail);
+  if (used >= DAP_RING_SIZE) {
+    dap_rx_nak = 1U;
+    return;
+  }
+
+  /* If at least one ring slot remains after this packet, toggle SW_BUF before
+   * copying so hardware can receive the next OUT packet into the opposite PMA
+   * buffer in parallel. Hardware protects buf_idx until the next toggle. */
+  if ((uint8_t)(used + 1U) < DAP_RING_SIZE) {
+    endpoint_toggle_dtog_tx(USB_ENDPOINT_DAP_OUT);
+    released_early = 1U;
+  }
+
+  slot_idx = dap_rx_head & DAP_RING_MASK;
+  slot = dap_rx_ring[slot_idx];
+  if (count > USB_DAP_PACKET_SIZE) {
+    count = USB_DAP_PACKET_SIZE;
+  }
+  pma_read(pma_addr, slot, count);
+
+  if (slot[0] == ID_DAP_TransferAbort) {
+    DAP_TransferAbort = 1U;
+    if (released_early == 0U) {
+      endpoint_toggle_dtog_tx(USB_ENDPOINT_DAP_OUT);
+    }
+    return;
+  }
+
+  dap_rx_len[slot_idx] = (uint8_t)count;
   dap_rx_head = (uint8_t)(dap_rx_head + 1U);
-  if ((uint8_t)(dap_rx_head - dap_rx_tail) < DAP_RING_SIZE) {
-    btable_set_rx_capacity(USB_ENDPOINT_DAP, USB_DAP_PACKET_SIZE);
-    endpoint_set_rx_status(USB_ENDPOINT_DAP, USB_EP_VALID_RX);
-  } else {
+
+  if (released_early == 0U) {
     dap_rx_nak = 1U;
   }
 }
 
 static void handle_dap_tx(void) {
-  uint8_t index;
-  uint16_t length;
+  if (usb_configuration == 0U) {
+    dap_tx_inflight = 0U;
+    return;
+  }
 
-  if ((usb_configuration != 0U) && (dap_tx_head != dap_tx_tail)) {
-    index = dap_tx_tail & DAP_RING_MASK;
-    length = dap_tx_len[index];
-    pma_write(PMA_EP1_TX, dap_tx_ring[index], length);
+  if (dap_tx_inflight == 2U) {
+    /* Preloaded ping-pong buffer is ready: release it to hardware immediately
+     * before copying the next queued packet. */
+    endpoint_toggle_dtog_rx(USB_ENDPOINT_DAP_IN);
+    dap_tx_sw_buf ^= 1U;
+    dap_tx_inflight = 1U;
+  } else if (dap_tx_inflight == 1U) {
+    dap_tx_inflight = 0U;
+  }
+
+  if ((dap_tx_inflight == 0U) && (dap_tx_head != dap_tx_tail)) {
+    uint8_t index = dap_tx_tail & DAP_RING_MASK;
+    dap_tx_load_pma(dap_tx_sw_buf, dap_tx_ring[index], dap_tx_len[index]);
     dap_tx_tail = (uint8_t)(dap_tx_tail + 1U);
-    btable_set_tx_count(USB_ENDPOINT_DAP, length);
-    endpoint_set_tx_status(USB_ENDPOINT_DAP, USB_EP_VALID_TX);
-  } else {
-    dap_tx_busy = 0U;
-    endpoint_set_tx_status(USB_ENDPOINT_DAP, USB_EP_NAK_TX);
+    endpoint_toggle_dtog_rx(USB_ENDPOINT_DAP_IN);
+    dap_tx_sw_buf ^= 1U;
+    dap_tx_inflight = 1U;
+  }
+
+  if ((dap_tx_inflight == 1U) && (dap_tx_head != dap_tx_tail)) {
+    uint8_t index = dap_tx_tail & DAP_RING_MASK;
+    dap_tx_load_pma(dap_tx_sw_buf, dap_tx_ring[index], dap_tx_len[index]);
+    dap_tx_tail = (uint8_t)(dap_tx_tail + 1U);
+    dap_tx_inflight = 2U;
   }
 }
 
@@ -1207,36 +1336,39 @@ void USB_LP_CAN1_RX0_IRQHandler(void) {
     usb_bus_reset();
   }
 
-  while ((USB_ISTR & USB_ISTR_CTR) != 0U) {
-    endpoint = (uint8_t)(USB_ISTR & USB_ISTR_EP_ID);
+  while (((status = USB_ISTR) & USB_ISTR_CTR) != 0U) {
+    endpoint = (uint8_t)(status & USB_ISTR_EP_ID);
     endpoint_register = USB_EP(endpoint);
 
-    if ((endpoint_register & USB_EP_CTR_RX) != 0U) {
-      uint8_t is_setup = (endpoint_register & USB_EP_SETUP) != 0U;
+    if ((status & USB_ISTR_DIR) != 0U) {
+      if ((endpoint_register & USB_EP_CTR_RX) != 0U) {
+        uint8_t is_setup = (endpoint_register & USB_EP_SETUP) != 0U;
 
-      if ((endpoint == USB_ENDPOINT_CONTROL) && (is_setup != 0U) &&
-          ((endpoint_register & USB_EP_CTR_TX) != 0U)) {
-        endpoint_clear_ctr_tx(endpoint);
-      }
-      endpoint_clear_ctr_rx(endpoint);
-      if (endpoint == USB_ENDPOINT_CONTROL) {
-        handle_endpoint0_rx(is_setup);
-        if (is_setup != 0U) {
+        if ((endpoint == USB_ENDPOINT_CONTROL) && (is_setup != 0U) &&
+            ((endpoint_register & USB_EP_CTR_TX) != 0U)) {
+          endpoint_clear_ctr_tx(endpoint);
+        }
+        endpoint_clear_ctr_rx(endpoint);
+        if (endpoint == USB_ENDPOINT_CONTROL) {
+          handle_endpoint0_rx(is_setup);
+          if (is_setup != 0U) {
+            continue;
+          }
+        } else if (endpoint == USB_ENDPOINT_DAP_OUT) {
+          handle_dap_rx(endpoint_register);
+          continue;
+        } else if (endpoint == USB_ENDPOINT_CDC_OUT) {
+          cdc_handle_out();
           continue;
         }
-      } else if (endpoint == USB_ENDPOINT_DAP) {
-        handle_dap_rx();
-      } else if (endpoint == USB_ENDPOINT_CDC_OUT) {
-        cdc_handle_out();
       }
     }
 
-    endpoint_register = USB_EP(endpoint);
     if ((endpoint_register & USB_EP_CTR_TX) != 0U) {
       endpoint_clear_ctr_tx(endpoint);
       if (endpoint == USB_ENDPOINT_CONTROL) {
         handle_endpoint0_tx();
-      } else if (endpoint == USB_ENDPOINT_DAP) {
+      } else if (endpoint == USB_ENDPOINT_DAP_IN) {
         handle_dap_tx();
       } else if (endpoint == USB_ENDPOINT_CDC_IN) {
         cdc_handle_in();
@@ -1281,10 +1413,32 @@ void usb_device_init(void) {
   NVIC_ISER0 = 1UL << 20;
 }
 
+uint8_t usb_has_pending_work(void) {
+  if (dap_rx_head != dap_rx_tail) {
+    return 1U;
+  }
+#if USB_CDC_ENABLED
+  if (cdc_out_pending != 0U) {
+    return 1U;
+  }
+#endif
+  return 0U;
+}
+
+uint8_t usb_dap_tx_full(void) {
+  if (usb_configuration == 0U) {
+    return 1U;
+  }
+  return (uint8_t)((dap_tx_inflight >= 2U) &&
+                   ((uint8_t)(dap_tx_head - dap_tx_tail) >= DAP_RING_SIZE));
+}
+
 uint8_t usb_dap_read(uint8_t packet[USB_DAP_PACKET_SIZE],
                      uint32_t *generation) {
   uint32_t gen;
   uint8_t tail;
+  uint8_t slot_idx;
+  uint8_t length;
   uint32_t primask;
 
   gen = usb_generation;
@@ -1293,7 +1447,15 @@ uint8_t usb_dap_read(uint8_t packet[USB_DAP_PACKET_SIZE],
     return 0U;
   }
 
-  memcpy(packet, dap_rx_ring[tail & DAP_RING_MASK], USB_DAP_PACKET_SIZE);
+  slot_idx = tail & DAP_RING_MASK;
+  length = dap_rx_len[slot_idx];
+  if (length > USB_DAP_PACKET_SIZE) {
+    length = USB_DAP_PACKET_SIZE;
+  }
+  memcpy(packet, dap_rx_ring[slot_idx], length);
+  if (length < USB_DAP_PACKET_SIZE) {
+    memset(packet + length, 0, USB_DAP_PACKET_SIZE - length);
+  }
 
   primask = platform_irq_save();
   if (gen != usb_generation) {
@@ -1308,8 +1470,7 @@ uint8_t usb_dap_read(uint8_t packet[USB_DAP_PACKET_SIZE],
 
   if ((dap_rx_nak != 0U) && (usb_configuration != 0U)) {
     dap_rx_nak = 0U;
-    btable_set_rx_capacity(USB_ENDPOINT_DAP, USB_DAP_PACKET_SIZE);
-    endpoint_set_rx_status(USB_ENDPOINT_DAP, USB_EP_VALID_RX);
+    endpoint_toggle_dtog_tx(USB_ENDPOINT_DAP_OUT);
   }
 
   platform_irq_restore(primask);
@@ -1319,13 +1480,19 @@ uint8_t usb_dap_read(uint8_t packet[USB_DAP_PACKET_SIZE],
 uint8_t usb_dap_write(const uint8_t *packet, uint16_t length,
                       uint32_t generation) {
   uint8_t head;
+  uint8_t direct_pma = 0U;
   uint32_t primask;
 
   if (length > USB_DAP_PACKET_SIZE) {
     length = USB_DAP_PACKET_SIZE;
   }
 
-  if (dap_tx_busy != 0U) {
+  /* Fast path: write straight into the free ping-pong PMA buffer with IRQs
+   * enabled when no packets are queued ahead of us. */
+  if ((dap_tx_inflight < 2U) && (dap_tx_head == dap_tx_tail)) {
+    dap_tx_load_pma(dap_tx_sw_buf, packet, length);
+    direct_pma = 1U;
+  } else {
     head = dap_tx_head;
     if ((uint8_t)(head - dap_tx_tail) >= DAP_RING_SIZE) {
       return USB_DAP_WRITE_BUSY;
@@ -1344,11 +1511,24 @@ uint8_t usb_dap_write(const uint8_t *packet, uint16_t length,
     return USB_DAP_WRITE_BUSY;
   }
 
-  if (dap_tx_busy == 0U) {
-    dap_tx_busy = 1U;
-    pma_write(PMA_EP1_TX, packet, length);
-    btable_set_tx_count(USB_ENDPOINT_DAP, length);
-    endpoint_set_tx_status(USB_ENDPOINT_DAP, USB_EP_VALID_TX);
+  if (direct_pma != 0U) {
+    if (dap_tx_inflight == 0U) {
+      endpoint_toggle_dtog_rx(USB_ENDPOINT_DAP_IN);
+      dap_tx_sw_buf ^= 1U;
+      dap_tx_inflight = 1U;
+    } else {
+      dap_tx_inflight = 2U;
+    }
+  } else if (dap_tx_inflight == 0U) {
+    /* Both PMA buffers finished while we copied into the ring: start now. */
+    dap_tx_load_pma(dap_tx_sw_buf, packet, length);
+    endpoint_toggle_dtog_rx(USB_ENDPOINT_DAP_IN);
+    dap_tx_sw_buf ^= 1U;
+    dap_tx_inflight = 1U;
+  } else if ((dap_tx_inflight == 1U) && (dap_tx_head == dap_tx_tail)) {
+    /* One PMA slot freed up while we copied into the ring: preload now. */
+    dap_tx_load_pma(dap_tx_sw_buf, packet, length);
+    dap_tx_inflight = 2U;
   } else {
     if ((uint8_t)(dap_tx_head - dap_tx_tail) >= DAP_RING_SIZE) {
       platform_irq_restore(primask);

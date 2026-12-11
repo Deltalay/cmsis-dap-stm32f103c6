@@ -15,7 +15,8 @@ CPPFLAGS := -Iheaders \
             -DUSB_DEVICE_VID=$(USB_VID) \
             -DUSB_DEVICE_PID=$(USB_PID) \
             -DDAP_ACTIVITY_LED_ACTIVE_LOW=$(ACTIVITY_LED_ACTIVE_LOW) \
-            -DDAP_POWER_LED_ACTIVE_LOW=$(POWER_LED_ACTIVE_LOW)
+            -DDAP_POWER_LED_ACTIVE_LOW=$(POWER_LED_ACTIVE_LOW) \
+            -DAP_RAMFUNC_ENABLE=1
 
 CPUFLAGS := -mcpu=cortex-m3 -mthumb
 CFLAGS := $(CPUFLAGS) -std=c11 -Os -flto -g3 \

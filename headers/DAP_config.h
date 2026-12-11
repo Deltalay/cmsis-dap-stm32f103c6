@@ -75,6 +75,17 @@ void Delayms(uint32_t delay);
 #ifndef __WEAK
 #define __WEAK __attribute__((weak))
 #endif
+
+/* Cached GPIOA_CRL values for single-store SWDIO turnaround (defined in main.c). */
+extern uint32_t dap_gpioa_crl_out;
+extern uint32_t dap_gpioa_crl_in;
+
+static inline void dap_update_swdio_crl_cache(void) {
+  uint32_t base = GPIOA_CRL & ~(0xFUL << (2U * 4U));
+  dap_gpioa_crl_out = base | (0x3UL << (2U * 4U));
+  dap_gpioa_crl_in = base | (0x4UL << (2U * 4U));
+}
+
 //**************************************************************************************************
 /**
 \defgroup DAP_Config_Debug_gr CMSIS-DAP Debug Unit Information
@@ -108,8 +119,8 @@ void Delayms(uint32_t delay);
 /// Maximum Package Size for Full-Speed USB (64 bytes).
 #define DAP_PACKET_SIZE 64U ///< Set to 64 for STM32F103 FS-USB.
 
-/// Maximum Package Buffers for Command and Response data (save SRAM on C6T6).
-#define DAP_PACKET_COUNT 8U ///< 1 Buffer is ideal for 10KB SRAM.
+/// Maximum Package Buffers for Command and Response data.
+#define DAP_PACKET_COUNT 8U
 
 /// Disable unused SWO Trace (saves Flash/RAM).
 #define SWO_UART 0
@@ -207,13 +218,15 @@ static inline void PORT_JTAG_SETUP(void) {
   // changing modes.
   GPIOA_BSRR = (1UL << 2) | (1UL << 4) | (1UL << 6) | (1UL << 9) | (1UL << 10);
 
-  // PA2 (TMS) and PA4 (TCK): push-pull 50 MHz; PA6 (nRESET): open-drain 50 MHz.
+  // PA2 (TMS) and PA4 (TCK): push-pull 50 MHz; PA6 (nRESET): input pull-up.
   GPIOA_CRL &= ~((0xFUL << (2 * 4)) | (0xFUL << (4 * 4)) | (0xFUL << (6 * 4)));
   GPIOA_CRL |= ((0x3UL << (2 * 4)) | (0x3UL << (4 * 4)) | (0x8UL << (6 * 4)));
 
   // PA9 (TDI): push-pull 50 MHz output; PA10 (TDO): input with pull-up.
   GPIOA_CRH &= ~((0xFUL << ((9 - 8) * 4)) | (0xFUL << ((10 - 8) * 4)));
   GPIOA_CRH |= ((0x3UL << ((9 - 8) * 4)) | (0x8UL << ((10 - 8) * 4)));
+
+  dap_update_swdio_crl_cache();
 }
 
 /** Setup SWD I/O pins: SWCLK (PA4), SWDIO (PA2), and nRESET (PA6). */
@@ -228,17 +241,11 @@ static inline void PORT_SWD_SETUP(void) {
   // glitches.
   GPIOA_BSRR = (1UL << 2) | (1UL << 4) | (1UL << 6);
 
-  // 2. PA2 (SWDIO): Output Push-Pull 50MHz (CNF=00, MODE=11 -> 0x3)
-  GPIOA_CRL &= ~(0xFUL << (2 * 4));
-  GPIOA_CRL |= (0x3UL << (2 * 4));
+  // 2. PA2 (SWDIO) and PA4 (SWCLK): Push-Pull 50 MHz (0x3); PA6 (nRESET): 0x8
+  GPIOA_CRL &= ~((0xFUL << (2 * 4)) | (0xFUL << (4 * 4)) | (0xFUL << (6 * 4)));
+  GPIOA_CRL |= ((0x3UL << (2 * 4)) | (0x3UL << (4 * 4)) | (0x8UL << (6 * 4)));
 
-  // 3. PA4 (SWCLK): Output Push-Pull 50MHz (CNF=00, MODE=11 -> 0x3)
-  GPIOA_CRL &= ~(0xFUL << (4 * 4));
-  GPIOA_CRL |= (0x3UL << (4 * 4));
-
-  // 4. PA6 (nRESET): Output Open-Drain 50MHz (CNF=01, MODE=11 -> 0x7)
-  GPIOA_CRL &= ~(0xFUL << (6 * 4));
-  GPIOA_CRL |= (0x8UL << (6 * 4));
+  dap_update_swdio_crl_cache();
 }
 
 /** Disable JTAG/SWD I/O Pins (Set all to Floating Input / High-Z). */
@@ -247,6 +254,8 @@ static inline void PORT_OFF(void) {
   GPIOA_BSRR = (1UL << 2) | (1UL << 4) | (1UL << 6);
   GPIOA_CRL &= ~((0xFUL << (2 * 4)) | (0xFUL << (4 * 4)) | (0xFUL << (6 * 4)));
   GPIOA_CRL |= ((0x4UL << (2 * 4)) | (0x4UL << (4 * 4)) | (0x4UL << (6 * 4)));
+
+  dap_update_swdio_crl_cache();
 
   // Hand PA9/PA10 back to the UART (does nothing if JTAG never had them).
   uart_hw_pins_release();
@@ -267,6 +276,7 @@ __STATIC_FORCEINLINE void PIN_SWCLK_TCK_CLR(void) { GPIOA_BRR = (1UL << 4); }
 __STATIC_FORCEINLINE uint32_t PIN_SWDIO_TMS_IN(void) {
   return GPIOA_IDR_BIT2_BB;
 }
+
 __STATIC_FORCEINLINE void PIN_SWDIO_TMS_SET(void) { GPIOA_BSRR = (1UL << 2); }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_TMS_CLR(void) { GPIOA_BRR = (1UL << 2); }
@@ -279,13 +289,13 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT(uint32_t bit) {
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_ENABLE(void) {
-  /* PA2 -> Output Push-Pull 50MHz (0x3) in a single RMW */
-  GPIOA_CRL = (GPIOA_CRL & ~(0xFUL << (2 * 4))) | (0x3UL << (2 * 4));
+  /* Single store: PA2 -> Output Push-Pull 50MHz (0x3) */
+  GPIOA_CRL = dap_gpioa_crl_out;
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE(void) {
-  // PA2 -> Input Floating (0x4) in a single RMW
-  GPIOA_CRL = (GPIOA_CRL & ~(0xFUL << (2 * 4))) | (0x4UL << (2 * 4));
+  /* Single store: PA2 -> Input Floating (0x4) */
+  GPIOA_CRL = dap_gpioa_crl_in;
 }
 
 // TDI / TDO Pin I/O (JTAG only): TDI = PA9, TDO = PA10 ------------
@@ -293,11 +303,8 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE(void) {
 __STATIC_FORCEINLINE uint32_t PIN_TDI_IN(void) { return GPIOA_IDR_BIT9_BB; }
 
 __STATIC_FORCEINLINE void PIN_TDI_OUT(uint32_t bit) {
-  if (bit & 1U) {
-    GPIOA_BSRR = (1UL << 9);
-  } else {
-    GPIOA_BRR = (1UL << 9);
-  }
+  /* bit=1 -> 1<<9 (SET PA9), bit=0 -> 1<<25 (RESET PA9) */
+  GPIOA_BSRR = (1UL << 25) >> ((bit & 1U) << 4);
 }
 
 __STATIC_FORCEINLINE uint32_t PIN_TDO_IN(void) { return GPIOA_IDR_BIT10_BB; }
@@ -322,6 +329,7 @@ __STATIC_FORCEINLINE void PIN_nRESET_OUT(uint32_t bit) {
     GPIOA_CRL = (GPIOA_CRL & ~(0xFUL << (6 * 4))) |
                 (0x3UL << (6 * 4)); // Asserted Low (Target held in reset)
   }
+  dap_update_swdio_crl_cache();
 }
 
 ///@}
@@ -429,6 +437,7 @@ static inline uint8_t RESET_TARGET(void) {
 
   GPIOA_CRL =
       (GPIOA_CRL & ~(0xFUL << (6U * 4U))) | (previous_mode << (6U * 4U));
+  dap_update_swdio_crl_cache();
   return 1U;
 }
 

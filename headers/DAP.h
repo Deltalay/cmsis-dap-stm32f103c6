@@ -31,14 +31,12 @@
 #ifndef __STATIC_FORCEINLINE
 #define __STATIC_FORCEINLINE static inline __attribute__((always_inline))
 #endif
+
 // DAP Firmware Version
 #ifdef  DAP_FW_V1
 #define DAP_FW_VER                      "1.3.0"
 #else
 #define DAP_FW_VER                      "2.1.2"
-#endif
-#ifndef __ASM
-  #define __ASM                                  __asm__
 #endif
 
 // CMSIS Compiler Compatibility Definitions for GCC / Clang
@@ -64,6 +62,18 @@
 
 #ifndef __NO_RETURN
   #define __NO_RETURN                            __attribute__((noreturn))
+#endif
+
+/* Set -DDAP_RAMFUNC_ENABLE=1 if your linker script copies .ramfunc into SRAM
+ * to run SWD/JTAG bit-banging at 0 wait states. */
+#ifndef DAP_RAMFUNC_ENABLE
+  #define DAP_RAMFUNC_ENABLE                     0
+#endif
+
+#if (DAP_RAMFUNC_ENABLE != 0)
+  #define DAP_RAMFUNC                            __attribute__((section(".ramfunc"), noinline))
+#else
+  #define DAP_RAMFUNC
 #endif
 
 // DAP Command IDs
@@ -264,19 +274,19 @@ typedef struct {
   uint8_t     debug_port;                       // Debug Port
   uint8_t     fast_clock;                       // Fast Clock Flag
   uint8_t     padding[2];
-  uint32_t   clock_delay;                       // Clock Delay
-  uint32_t     timestamp;                       // Last captured Timestamp
+  uint32_t    clock_delay;                      // Clock Delay
+  uint32_t    timestamp;                        // Last captured Timestamp
   struct {                                      // Transfer Configuration
     uint8_t   idle_cycles;                      // Idle cycles after transfer
-    uint8_t    padding[3];
+    uint8_t   padding[3];
     uint16_t  retry_count;                      // Number of retries after WAIT response
     uint16_t  match_retry;                      // Number of retries if read value does not match
     uint32_t  match_mask;                       // Match Mask
   } transfer;
 #if (DAP_SWD != 0)
   struct {                                      // SWD Configuration
-    uint8_t    turnaround;                      // Turnaround period
-    uint8_t    data_phase;                      // Always generate Data Phase
+    uint8_t   turnaround;                       // Turnaround period
+    uint8_t   data_phase;                       // Always generate Data Phase
   } swd_conf;
 #endif
 #if (DAP_JTAG != 0)
@@ -302,14 +312,14 @@ extern "C"
 #endif
 
 // Functions
-extern void     SWJ_Sequence    (uint32_t count, const uint8_t *data);
-extern void     SWD_Sequence    (uint32_t info,  const uint8_t *swdo, uint8_t *swdi);
-extern void     JTAG_Sequence   (uint32_t info,  const uint8_t *tdi,  uint8_t *tdo);
-extern void     JTAG_IR         (uint32_t ir);
-extern uint32_t JTAG_ReadIDCode (void);
-extern void     JTAG_WriteAbort (uint32_t data);
-extern uint8_t  JTAG_Transfer   (uint32_t request, uint32_t *data);
-extern uint8_t  SWD_Transfer    (uint32_t request, uint32_t *data);
+extern DAP_RAMFUNC void     SWJ_Sequence    (uint32_t count, const uint8_t *data);
+extern DAP_RAMFUNC void     SWD_Sequence    (uint32_t info,  const uint8_t *swdo, uint8_t *swdi);
+extern DAP_RAMFUNC void     JTAG_Sequence   (uint32_t info,  const uint8_t *tdi,  uint8_t *tdo);
+extern DAP_RAMFUNC void     JTAG_IR         (uint32_t ir);
+extern DAP_RAMFUNC uint32_t JTAG_ReadIDCode (void);
+extern DAP_RAMFUNC void     JTAG_WriteAbort (uint32_t data);
+extern DAP_RAMFUNC uint8_t  JTAG_Transfer   (uint32_t request, uint32_t *data);
+extern DAP_RAMFUNC uint8_t  SWD_Transfer    (uint32_t request, uint32_t *data);
 
 extern void     Delayms         (uint32_t delay);
 
@@ -352,9 +362,15 @@ extern uint32_t DAP_ExecuteCommand       (const uint8_t *request, uint8_t *respo
 extern void     DAP_Setup (void);
 
 // Configurable delay for clock generation
+// 0-wait-state SRAM: 3 cycles/iter; 2-wait-state 72 MHz Flash: ~5 cycles/iter
 #ifndef DELAY_SLOW_CYCLES
-#define DELAY_SLOW_CYCLES       3U      // Number of cycles for one iteration
+#if (DAP_RAMFUNC_ENABLE != 0)
+#define DELAY_SLOW_CYCLES       3U
+#else
+#define DELAY_SLOW_CYCLES       5U
 #endif
+#endif
+
 #if defined(__CC_ARM)
 __STATIC_FORCEINLINE void PIN_DELAY_SLOW (uint32_t delay) {
   uint32_t count = delay;
